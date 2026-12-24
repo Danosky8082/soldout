@@ -1,0 +1,1188 @@
+require('dotenv/config');
+const express = require('express');
+const cors = require('cors');
+const multer = require('multer');
+const path = require('path');
+const fs = require('fs');
+const bcrypt = require('bcryptjs');
+const { PrismaClient } = require('@prisma/client');
+const { PrismaPg } = require('@prisma/adapter-pg');
+const helmet = require('helmet');
+const rateLimit = require('express-rate-limit');
+const cookieParser = require('cookie-parser');
+const {
+  signToken, signRefreshToken, authRequired, adminRequired, authOptional
+} = require('./auth');
+const {
+  registerSchema, loginSchema, commentSchema,
+  triviaSchema, soundtrackSchema, reportSchema, validate
+} = require('./validation');
+
+const { moderateUpload } = require('./moderation');
+
+const adapter = new PrismaPg({ connectionString: process.env.DATABASE_URL });
+const prisma = new PrismaClient({ adapter });
+
+const DEFAULT_CATEGORIES = [
+  // Movies & TV
+  'Action', 'Adventure', 'Animation', 'Anime', 'Biography',
+  'Comedy', 'Crime', 'Documentary', 'Drama', 'Family',
+  'Fantasy', 'History', 'Horror', 'Musical', 'Mystery',
+  'Romance', 'Sci-Fi', 'Thriller', 'War', 'Western',
+  'Short Films', 'Trailers', 'Movie Clips', 'Nollywood',
+
+  // Creator / Social
+  'Music', 'Dance', 'Podcasts', 'Comedy Skits', 'Reaction videos',
+  'Gaming', 'Filmmaking', 'Vlogs', 'Challenges', 'Behind the Scenes',
+  'Interviews', 'Tutorials', 'Education', 'Tech', 'Science',
+
+  // Lifestyle & Culture
+  'Sports', 'Fitness', 'Food', 'Travel', 'Fashion',
+  'Beauty', 'Health', 'News', 'Politics', 'Religion',
+  'Culture', 'Kids', 'DIY', 'Cars', 'Business',
+
+  // Other
+  'Trailers & Teasers', 'Soundtracks', 'Live', 'Shorts', 'Uncategorized'
+];
+
+async function ensureCategories() {
+  for (const name of DEFAULT_CATEGORIES) {
+    const slug = name.toLowerCase().replace(/\s+/g, '-');
+    await prisma.category.upsert({
+      where: { slug },
+      update: {},
+      create: { name, slug }
+    });
+  }
+}
+
+async function notify(userId, type, message, link = null) {
+  if (!userId) return;
+  try {
+    await prisma.notification.create({ data: { userId, type, message, link } });
+  } catch (e) { console.error('NOTIFY failed:', e.message); }
+}
+
+const app = express();
+app.set('trust proxy', 1);
+app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
+
+const allowedOrigins = (process.env.CORS_ORIGINS || 'http://localhost:5173')
+  .split(',').map(s => s.trim()).filter(Boolean);
+
+app.use(cors({
+  origin: (origin, cb) => {
+    if (!origin) return cb(null, true);
+    if (allowedOrigins.includes(origin)) return cb(null, true);
+    return cb(new Error('Not allowed by CORS'));
+  },
+  credentials: true
+}));
+
+app.use(express.json({ limit: '2mb' }));
+app.use(cookieParser());
+
+const authLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 20,
+  message: { error: 'Too many attempts. Try again later.' },
+  standardHeaders: true,
+  legacyHeaders: false
+});
+
+const generalLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 300,
+  standardHeaders: true,
+  legacyHeaders: false
+});
+
+app.use('/api', generalLimiter);
+app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
+
+const uploadDir = path.join(__dirname, 'uploads');
+if (!fs.existsSync(uploadDir)) fs.mkdirSync(uploadDir);
+
+const storage = multer.diskStorage({
+  destination: (req, file, cb) => cb(null, 'uploads/'),
+  filename: (req, file, cb) => {
+    const unique = Date.now() + '-' + Math.round(Math.random() * 1e9);
+    cb(null, file.fieldname + '-' + unique + path.extname(file.originalname));
+  }
+});
+const upload = multer({ storage });
+
+// ---------- AUTH ----------
+app.post('/api/auth/register', authLimiter, validate(registerSchema), async (req, res) => {
+  try {
+    const { name, email, password } = req.body;
+
+    const existing = await prisma.user.findUnique({ where: { email } });
+    if (existing) return res.status(409).json({ error: 'Email already registered' });
+
+    const userCount = await prisma.user.count();
+    const role = userCount === 0 ? 'ADMIN' : 'USER';
+
+    const passwordHash = await bcrypt.hash(password, 10);
+    const user = await prisma.user.create({ data: { name, email, passwordHash, role } });
+
+    const token = signToken(user);
+    const refreshToken = signRefreshToken(user);
+    res.cookie('refreshToken', refreshToken, {
+      httpOnly: true,
+      sameSite: 'lax',
+      secure: process.env.NODE_ENV === 'production',
+      maxAge: 30 * 24 * 60 * 60 * 1000
+    });
+
+    res.status(201).json({
+      token,
+      refreshToken,
+      user: { id: user.id, name: user.name, email: user.email, role: user.role, avatarUrl: user.avatarUrl }
+    });
+  } catch (err) {
+    console.error('REGISTER failed:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/auth/login', authLimiter, validate(loginSchema), async (req, res) => {
+  try {
+    const { email, password } = req.body;
+    const user = await prisma.user.findUnique({ where: { email } });
+    if (!user) return res.status(401).json({ error: 'Invalid credentials' });
+    if (user.isBlocked) return res.status(403).json({ error: 'Your account has been blocked by an admin' });
+    const ok = await bcrypt.compare(password, user.passwordHash);
+    if (!ok) return res.status(401).json({ error: 'Invalid credentials' });
+
+    const token = signToken(user);
+    const refreshToken = signRefreshToken(user);
+    res.cookie('refreshToken', refreshToken, {
+      httpOnly: true,
+      sameSite: 'lax',
+      secure: process.env.NODE_ENV === 'production',
+      maxAge: 30 * 24 * 60 * 60 * 1000
+    });
+    res.json({
+      token,
+      refreshToken,
+      user: { id: user.id, name: user.name, email: user.email, role: user.role, avatarUrl: user.avatarUrl }
+    });
+  } catch (err) {
+    console.error('LOGIN failed:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/auth/refresh', async (req, res) => {
+  try {
+    const jwt = require('jsonwebtoken');
+    const { JWT_REFRESH_SECRET } = require('./auth');
+    const rt = req.cookies?.refreshToken || req.body?.refreshToken;
+    if (!rt) return res.status(401).json({ error: 'No refresh token', code: 'NO_REFRESH' });
+    const payload = jwt.verify(rt, JWT_REFRESH_SECRET);
+    if (payload.typ !== 'refresh') return res.status(401).json({ error: 'Wrong token type' });
+    const user = await prisma.user.findUnique({ where: { id: payload.id } });
+    if (!user || user.isBlocked) return res.status(401).json({ error: 'User unavailable' });
+
+    const token = signToken(user);
+    const refreshToken = signRefreshToken(user);
+    res.cookie('refreshToken', refreshToken, {
+      httpOnly: true,
+      sameSite: 'lax',
+      secure: process.env.NODE_ENV === 'production',
+      maxAge: 30 * 24 * 60 * 60 * 1000
+    });
+    res.json({
+      token,
+      refreshToken,
+      user: { id: user.id, name: user.name, email: user.email, role: user.role, avatarUrl: user.avatarUrl }
+    });
+  } catch (err) {
+    res.status(401).json({ error: 'Invalid or expired refresh token' });
+  }
+});
+
+app.post('/api/auth/logout', (req, res) => {
+  res.clearCookie('refreshToken');
+  res.json({ ok: true });
+});
+
+app.get('/api/auth/me', authRequired, async (req, res) => {
+  const user = await prisma.user.findUnique({
+    where: { id: req.user.id },
+    select: { id: true, name: true, email: true, role: true, isBlocked: true, avatarUrl: true }
+  });
+  res.json({ user });
+});
+
+// ---------- PUBLIC VIDEOS ----------
+app.get('/api/videos', async (req, res) => {
+  try {
+    const { category, q, sort, limit = 24, cursor } = req.query;
+
+    const where = { status: 'APPROVED' };
+
+    if (category && category !== 'all') {
+      where.categories = {
+        some: { category: { slug: category.toLowerCase() } }
+      };
+    }
+
+    if (q && q.trim()) {
+      const term = q.trim();
+      where.OR = [
+        { title: { contains: term, mode: 'insensitive' } },
+        { description: { contains: term, mode: 'insensitive' } },
+        { synopsis: { contains: term, mode: 'insensitive' } }
+      ];
+    }
+
+    const orderBy =
+      sort === 'views' ? { views: 'desc' } :
+      sort === 'oldest' ? { createdAt: 'asc' } :
+      { createdAt: 'desc' };
+
+    const videos = await prisma.video.findMany({
+      where,
+      orderBy,
+      take: Math.min(Number(limit) || 24, 60),
+      ...(cursor ? { skip: 1, cursor: { id: cursor } } : {}),
+      include: {
+        _count: { select: { comments: true, likes: true, soundtracks: true } },
+        user: { select: { id: true, name: true, avatarUrl: true } },
+        categories: { include: { category: true } }
+      }
+    });
+    res.json(videos);
+  } catch (err) {
+    console.error('GET /api/videos failed:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get('/api/videos/:id', authOptional, async (req, res) => {
+  try {
+    const seenKey = `seen_${req.params.id}`;
+    const isNewView = !req.headers['x-viewed'];
+
+    const video = await prisma.video.findUnique({
+      where: { id: req.params.id },
+      include: {
+        user: { select: { id: true, name: true, avatarUrl: true } },
+        trivia: { include: { _count: { select: { votes: true } } } },
+        soundtracks: { orderBy: { createdAt: 'asc' }, include: { addedBy: { select: { id: true, name: true } } } },
+        likes: req.user ? { where: { userId: req.user.id } } : false,
+        categories: { include: { category: true } },
+        _count: { select: { likes: true, comments: true, soundtracks: true } }
+      }
+    });
+    if (!video) return res.status(404).json({ error: 'Video not found' });
+
+    if (isNewView) {
+      await prisma.video.update({
+        where: { id: video.id },
+        data: { views: { increment: 1 } }
+      });
+      video.views += 1;
+    }
+
+    const comments = await prisma.comment.findMany({
+  where: { videoId: req.params.id },
+  orderBy: { createdAt: 'asc' },
+  include: {
+    user: { select: { id: true, name: true, avatarUrl: true } },
+    _count: { select: { likes: true } },
+    likes: req.user ? { where: { userId: req.user.id }, select: { id: true } } : false
+  }
+});
+
+const commentsWithLikes = comments.map(c => ({
+  ...c,
+  likedByMe: Array.isArray(c.likes) && c.likes.length > 0
+}));
+
+    res.json({
+  ...video,
+  comments: commentsWithLikes,
+  likedByMe: Array.isArray(video.likes) && video.likes.length > 0
+});
+  } catch (err) {
+    console.error('GET /api/videos/:id failed:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ---------- SOUNDTRACKS ----------
+app.post('/api/videos/:id/soundtracks', authRequired, validate(soundtrackSchema), async (req, res) => {
+  try {
+    const { title, artist, album, year, audioUrl, coverUrl, spotifyUrl, youtubeUrl } = req.body;
+    if (!title || !artist) return res.status(400).json({ error: 'title and artist required' });
+
+    const track = await prisma.soundtrack.create({
+      data: {
+        title: title.trim(),
+        artist: artist.trim(),
+        album: album || null,
+        year: year ? Number(year) : null,
+        audioUrl: audioUrl || null,
+        coverUrl: coverUrl || null,
+        spotifyUrl: spotifyUrl || null,
+        youtubeUrl: youtubeUrl || null,
+        videoId: req.params.id,
+        addedById: req.user.id
+      }
+    });
+    res.status(201).json(track);
+  } catch (err) {
+    console.error('ADD soundtrack failed:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.delete('/api/soundtracks/:id', authRequired, async (req, res) => {
+  try {
+    const track = await prisma.soundtrack.findUnique({ where: { id: req.params.id } });
+    if (!track) return res.status(404).json({ error: 'Soundtrack not found' });
+    if (track.addedById !== req.user.id && req.user.role !== 'ADMIN') {
+      return res.status(403).json({ error: 'Not allowed' });
+    }
+    await prisma.soundtrack.delete({ where: { id: req.params.id } });
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('DELETE soundtrack failed:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get('/api/search', async (req, res) => {
+  try {
+    const q = (req.query.q || '').trim();
+    if (!q) return res.json({ videos: [], soundtracks: [] });
+
+    const [videos, soundtracks] = await Promise.all([
+      prisma.video.findMany({
+        where: {
+          status: 'APPROVED',
+          OR: [
+            { title: { contains: q, mode: 'insensitive' } },
+            { description: { contains: q, mode: 'insensitive' } },
+            { synopsis: { contains: q, mode: 'insensitive' } }
+          ]
+        },
+        take: 20,
+        include: {
+          _count: { select: { likes: true, comments: true, soundtracks: true } },
+          user: { select: { id: true, name: true, avatarUrl: true } },
+          categories: { include: { category: true } }
+        },
+        orderBy: { createdAt: 'desc' }
+      }),
+      prisma.soundtrack.findMany({
+        where: {
+          OR: [
+            { title: { contains: q, mode: 'insensitive' } },
+            { artist: { contains: q, mode: 'insensitive' } },
+            { album: { contains: q, mode: 'insensitive' } }
+          ]
+        },
+        take: 20,
+        include: {
+          video: {
+            select: { id: true, title: true, status: true, thumbnailUrl: true }
+          }
+        }
+      })
+    ]);
+
+    res.json({
+      videos,
+      soundtracks: soundtracks.filter(s => s.video?.status === 'APPROVED')
+    });
+  } catch (err) {
+    console.error('SEARCH failed:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ---------- UPLOAD ----------
+app.post(
+  '/api/videos/upload',
+  authRequired,
+  upload.fields([{ name: 'video' }, { name: 'thumbnail' }]),
+  async (req, res) => {
+    try {
+      const { title, description, synopsis, duration, categoryIds } = req.body;
+      const videoFile = req.files?.video?.[0];
+      const thumbFile = req.files?.thumbnail?.[0];
+
+      const problem = moderateUpload({ title, description, videoFile, thumbFile, duration });
+      if (problem) return res.status(400).json({ error: problem });
+
+      const baseUrl = `${req.protocol}://${req.get('host')}`;
+      let catIds = [];
+      if (categoryIds) {
+        try { catIds = JSON.parse(categoryIds); } catch { catIds = String(categoryIds).split(',').filter(Boolean); }
+      }
+      catIds = Array.isArray(catIds) ? catIds.filter(Boolean) : [];
+
+      const newVideo = await prisma.video.create({
+        data: {
+          title: title.trim(),
+          description: description || '',
+          synopsis: synopsis || '',
+          duration: duration || '05:00',
+          status: 'PENDING',
+          moderationNote: 'Awaiting admin review',
+          userId: req.user.id,
+          videoUrl: `${baseUrl}/uploads/${videoFile.filename}`,
+          thumbnailUrl: thumbFile
+            ? `${baseUrl}/uploads/${thumbFile.filename}`
+            : 'https://via.placeholder.com/640x360?text=Soldout.com',
+          categories: catIds.length ? { create: catIds.map(cid => ({ categoryId: cid })) } : undefined
+        },
+        include: { categories: { include: { category: true } } }
+      });
+      res.status(201).json({ message: 'Upload received and is pending admin review', video: newVideo });
+    } catch (err) {
+      console.error('UPLOAD failed:', err);
+      res.status(500).json({ error: err.message });
+    }
+  }
+);
+
+// ---------- LIKE / COMMENT / TRIVIA ----------
+app.post('/api/videos/:id/like', authRequired, async (req, res) => {
+  try {
+    const existing = await prisma.videoLike.findUnique({
+      where: { userId_videoId: { userId: req.user.id, videoId: req.params.id } }
+    });
+    if (existing) {
+      await prisma.videoLike.delete({ where: { id: existing.id } });
+      return res.json({ liked: false });
+    }
+    await prisma.videoLike.create({ data: { userId: req.user.id, videoId: req.params.id } });
+        const video = await prisma.video.findUnique({ where: { id: req.params.id }, select: { userId: true, title: true } });
+    if (video?.userId && video.userId !== req.user.id) {
+      await notify(video.userId, 'NEW_LIKE', `${req.user.name} liked your video "${video.title}"`, req.params.id);
+    }
+    res.json({ liked: true });
+  } catch (err) {
+    console.error('LIKE failed:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/videos/:id/comments', authRequired, validate(commentSchema), async (req, res) => {
+  try {
+    const { text, parentId } = req.body;
+    if (!text) return res.status(400).json({ error: 'Comment text required' });
+    const comment = await prisma.comment.create({
+      data: {
+        text,
+        author: req.user.name,
+        userId: req.user.id,
+        videoId: req.params.id,
+        parentId: parentId || null
+      }
+    });
+        const video = await prisma.video.findUnique({ where: { id: req.params.id }, select: { userId: true, title: true } });
+    if (video?.userId && video.userId !== req.user.id) {
+      await notify(video.userId, 'NEW_COMMENT', `${req.user.name} commented on your video "${video.title}"`, req.params.id);
+    }
+    if (parentId) {
+      const parent = await prisma.comment.findUnique({ where: { id: parentId }, select: { userId: true } });
+      if (parent?.userId && parent.userId !== req.user.id) {
+        await notify(parent.userId, 'NEW_REPLY', `${req.user.name} replied to your comment`, req.params.id);
+      }
+    }
+    res.status(201).json(comment);
+  } catch (err) {
+    console.error('COMMENT failed:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get('/api/videos/:id/related', async (req, res) => {
+  try {
+    const { id } = req.params;
+    const current = await prisma.video.findUnique({
+      where: { id },
+      include: { categories: { select: { categoryId: true } } }
+    });
+    if (!current) return res.status(404).json({ error: 'Video not found' });
+
+    const categoryIds = current.categories.map(c => c.categoryId);
+
+    let related = [];
+    if (categoryIds.length > 0) {
+      related = await prisma.video.findMany({
+        where: {
+          status: 'APPROVED',
+          id: { not: id },
+          categories: { some: { categoryId: { in: categoryIds } } }
+        },
+        orderBy: [{ views: 'desc' }, { createdAt: 'desc' }],
+        take: 12,
+        include: {
+          _count: { select: { comments: true, likes: true, soundtracks: true } },
+          categories: { include: { category: true } }
+        }
+      });
+    }
+
+    if (related.length < 6) {
+      const fill = await prisma.video.findMany({
+        where: { status: 'APPROVED', id: { notIn: [id, ...related.map(v => v.id)] } },
+        orderBy: [{ views: 'desc' }, { createdAt: 'desc' }],
+        take: 12 - related.length,
+        include: {
+          _count: { select: { comments: true, likes: true, soundtracks: true } },
+          categories: { include: { category: true } }
+        }
+      });
+      related = [...related, ...fill];
+    }
+
+    res.json(related);
+  } catch (err) {
+    console.error('RELATED failed:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/videos/:id/trivia', authRequired, validate(triviaSchema), async (req, res) => {
+  try {
+    const { question, options, answerIndex } = req.body;
+    if (!question) return res.status(400).json({ error: 'Question required' });
+    if (!Array.isArray(options) || options.length < 2) {
+      return res.status(400).json({ error: 'options must be an array of at least 2 strings' });
+    }
+    const trivia = await prisma.trivia.create({
+      data: { question, options, answerIndex: Number(answerIndex), videoId: req.params.id }
+    });
+    res.status(201).json(trivia);
+  } catch (err) {
+    console.error('TRIVIA failed:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/trivia/:triviaId/vote', authRequired, async (req, res) => {
+  try {
+    const { choice } = req.body;
+    const trivia = await prisma.trivia.findUnique({ where: { id: req.params.triviaId } });
+    if (!trivia) return res.status(404).json({ error: 'Trivia not found' });
+
+    const isCorrect = Number(choice) === trivia.answerIndex;
+    const vote = await prisma.triviaVote.upsert({
+      where: { userId_triviaId: { userId: req.user.id, triviaId: trivia.id } },
+      update: { choice: Number(choice), isCorrect },
+      create: { userId: req.user.id, triviaId: trivia.id, choice: Number(choice), isCorrect }
+    });
+    res.json({ correct: isCorrect, vote });
+  } catch (err) {
+    console.error('TRIVIA VOTE failed:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/admin/videos/:id/synopsis', adminRequired, async (req, res) => {
+  try {
+    const { synopsis } = req.body;
+    const video = await prisma.video.update({
+      where: { id: req.params.id },
+      data: { synopsis: synopsis || '' }
+    });
+    res.json(video);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ---------- ADMIN: VIDEO REVIEW ----------
+app.get('/api/admin/videos', adminRequired, async (req, res) => {
+  try {
+    const status = req.query.status || 'PENDING';
+    const where = status === 'ALL' ? {} : { status };
+    const videos = await prisma.video.findMany({
+      where,
+      orderBy: { createdAt: 'desc' },
+      include: { user: { select: { id: true, name: true, email: true, avatarUrl: true } } }
+    });
+    const counts = await prisma.video.groupBy({ by: ['status'], _count: { _all: true } });
+    res.json({ videos, counts });
+  } catch (err) {
+    console.error('ADMIN list failed:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/admin/videos/:id/approve', adminRequired, async (req, res) => {
+  try {
+    const { note } = req.body;
+    const video = await prisma.video.update({
+      where: { id: req.params.id },
+      data: {
+        status: 'APPROVED',
+        moderationNote: note || 'Approved',
+        reviewedById: req.user.id,
+        reviewedAt: new Date()
+      }
+    });
+    await notify(video.userId, 'VIDEO_APPROVED', `Your video "${video.title}" was approved and is now live.`, video.id);
+    res.json(video);
+  } catch (err) {
+    console.error('ADMIN approve failed:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/admin/videos/:id/reject', adminRequired, async (req, res) => {
+  try {
+    const { note } = req.body;
+    const video = await prisma.video.update({
+      where: { id: req.params.id },
+      data: {
+        status: 'REJECTED',
+        moderationNote: note || 'Rejected by admin',
+        reviewedById: req.user.id,
+        reviewedAt: new Date()
+      }
+    });
+    await notify(video.userId, 'VIDEO_REJECTED', `Your video "${video.title}" was rejected. ${note || ''}`, video.id);
+    res.json(video);
+  } catch (err) {
+    console.error('ADMIN reject failed:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ---------- ADMIN: USER MANAGEMENT ----------
+app.get('/api/admin/users', adminRequired, async (req, res) => {
+  try {
+    const users = await prisma.user.findMany({
+      orderBy: { createdAt: 'desc' },
+      select: {
+  id: true, name: true, email: true, role: true, isBlocked: true, avatarUrl: true, createdAt: true,
+  _count: { select: { videos: true, comments: true } }
+}
+    });
+    res.json({ users });
+  } catch (err) {
+    console.error('ADMIN users failed:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/admin/users', adminRequired, async (req, res) => {
+  try {
+    const { name, email, password, role } = req.body;
+    if (!name || !email || !password) return res.status(400).json({ error: 'name, email, password required' });
+    if (password.length < 6) return res.status(400).json({ error: 'Password must be at least 6 characters' });
+    const exists = await prisma.user.findUnique({ where: { email } });
+    if (exists) return res.status(409).json({ error: 'Email already exists' });
+
+    const passwordHash = await bcrypt.hash(password, 10);
+    const user = await prisma.user.create({
+      data: { name, email, passwordHash, role: role === 'ADMIN' ? 'ADMIN' : 'USER' },
+      select: { id: true, name: true, email: true, role: true, isBlocked: true, createdAt: true }
+    });
+    res.status(201).json(user);
+  } catch (err) {
+    console.error('ADMIN create user failed:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/admin/users/:id/block', adminRequired, async (req, res) => {
+  try {
+    if (req.params.id === req.user.id) return res.status(400).json({ error: 'You cannot block yourself' });
+    const user = await prisma.user.update({
+      where: { id: req.params.id },
+      data: { isBlocked: true },
+      select: { id: true, name: true, email: true, role: true, isBlocked: true }
+    });
+    res.json(user);
+  } catch (err) {
+    console.error('ADMIN block failed:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/admin/users/:id/unblock', adminRequired, async (req, res) => {
+  try {
+    const user = await prisma.user.update({
+      where: { id: req.params.id },
+      data: { isBlocked: false },
+      select: { id: true, name: true, email: true, role: true, isBlocked: true }
+    });
+    res.json(user);
+  } catch (err) {
+    console.error('ADMIN unblock failed:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/admin/users/:id/role', adminRequired, async (req, res) => {
+  try {
+    const { role } = req.body;
+    if (!['USER', 'ADMIN'].includes(role)) return res.status(400).json({ error: 'Invalid role' });
+    if (req.params.id === req.user.id && role !== 'ADMIN') {
+      return res.status(400).json({ error: 'You cannot demote yourself' });
+    }
+    const user = await prisma.user.update({
+      where: { id: req.params.id },
+      data: { role },
+      select: { id: true, name: true, email: true, role: true, isBlocked: true }
+    });
+    res.json(user);
+  } catch (err) {
+    console.error('ADMIN role failed:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.delete('/api/admin/users/:id', adminRequired, async (req, res) => {
+  try {
+    if (req.params.id === req.user.id) return res.status(400).json({ error: 'You cannot delete yourself' });
+    await prisma.user.delete({ where: { id: req.params.id } });
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('ADMIN delete user failed:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ---------- WATCH HISTORY ----------
+// Save / update progress
+app.post('/api/history/:videoId', authRequired, async (req, res) => {
+  try {
+    const { progressSec } = req.body;
+    const sec = Math.max(0, Math.floor(Number(progressSec) || 0));
+    const entry = await prisma.watchHistory.upsert({
+      where: { userId_videoId: { userId: req.user.id, videoId: req.params.videoId } },
+      update: { progressSec: sec },
+      create: { userId: req.user.id, videoId: req.params.videoId, progressSec: sec }
+    });
+    res.json(entry);
+  } catch (err) {
+    console.error('SAVE HISTORY failed:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Continue Watching list (last 12, excluding finished videos)
+app.get('/api/me/continue-watching', authRequired, async (req, res) => {
+  try {
+    const rows = await prisma.watchHistory.findMany({
+      where: { userId: req.user.id },
+      orderBy: { updatedAt: 'desc' },
+      take: 12,
+      include: {
+        video: {
+          include: {
+            _count: { select: { comments: true, likes: true, soundtracks: true } },
+            categories: { include: { category: true } }
+          }
+        }
+      }
+    });
+    const filtered = rows.filter(r => r.video?.status === 'APPROVED');
+    res.json(filtered.map(r => ({ ...r.video, progressSec: r.progressSec, lastWatchedAt: r.updatedAt })));
+  } catch (err) {
+    console.error('CONTINUE WATCHING failed:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Get progress for a single video (for resume)
+app.get('/api/history/:videoId', authRequired, async (req, res) => {
+  try {
+    const row = await prisma.watchHistory.findUnique({
+      where: { userId_videoId: { userId: req.user.id, videoId: req.params.videoId } }
+    });
+    res.json({ progressSec: row?.progressSec || 0 });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Like / unlike a comment
+app.post('/api/comments/:id/like', authRequired, async (req, res) => {
+  try {
+    const existing = await prisma.commentLike.findUnique({
+      where: { userId_commentId: { userId: req.user.id, commentId: req.params.id } }
+    });
+    if (existing) {
+      await prisma.commentLike.delete({ where: { id: existing.id } });
+      return res.json({ liked: false });
+    }
+    await prisma.commentLike.create({ data: { userId: req.user.id, commentId: req.params.id } });
+    res.json({ liked: true });
+  } catch (err) {
+    console.error('COMMENT LIKE failed:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Edit own comment
+app.put('/api/comments/:id', authRequired, async (req, res) => {
+  try {
+    const { text } = req.body;
+    if (!text || !text.trim()) return res.status(400).json({ error: 'Text required' });
+    const c = await prisma.comment.findUnique({ where: { id: req.params.id } });
+    if (!c) return res.status(404).json({ error: 'Comment not found' });
+    if (c.userId !== req.user.id && req.user.role !== 'ADMIN') {
+      return res.status(403).json({ error: 'Not allowed' });
+    }
+    const updated = await prisma.comment.update({
+      where: { id: req.params.id },
+      data: { text: text.trim() }
+    });
+    res.json(updated);
+  } catch (err) {
+    console.error('EDIT COMMENT failed:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Delete own comment (or admin)
+app.delete('/api/comments/:id', authRequired, async (req, res) => {
+  try {
+    const c = await prisma.comment.findUnique({ where: { id: req.params.id } });
+    if (!c) return res.status(404).json({ error: 'Comment not found' });
+    if (c.userId !== req.user.id && req.user.role !== 'ADMIN') {
+      return res.status(403).json({ error: 'Not allowed' });
+    }
+    await prisma.comment.delete({ where: { id: req.params.id } });
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('DELETE COMMENT failed:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ---------- NOTIFICATIONS ----------
+app.get('/api/me/notifications', authRequired, async (req, res) => {
+  try {
+    const notifications = await prisma.notification.findMany({
+      where: { userId: req.user.id },
+      orderBy: { createdAt: 'desc' },
+      take: 30
+    });
+    const unread = await prisma.notification.count({ where: { userId: req.user.id, read: false } });
+    res.json({ notifications, unread });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/me/notifications/read-all', authRequired, async (req, res) => {
+  try {
+    await prisma.notification.updateMany({
+      where: { userId: req.user.id, read: false },
+      data: { read: true }
+    });
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/me/notifications/:id/read', authRequired, async (req, res) => {
+  try {
+    await prisma.notification.update({
+      where: { id: req.params.id },
+      data: { read: true }
+    });
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ---------- REPORTS ----------
+app.post('/api/reports', authOptional, validate(reportSchema), async (req, res) => {
+  try {
+    const { targetType, targetId, reason } = req.body;
+    if (!['VIDEO', 'COMMENT'].includes(targetType)) return res.status(400).json({ error: 'Invalid targetType' });
+    if (!targetId || !reason) return res.status(400).json({ error: 'targetId and reason required' });
+
+    const report = await prisma.report.create({
+      data: {
+        targetType,
+        targetId,
+        reason: String(reason).slice(0, 500),
+        reportedById: req.user?.id || null
+      }
+    });
+    res.status(201).json(report);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get('/api/admin/reports', adminRequired, async (req, res) => {
+  try {
+    const status = req.query.status || 'OPEN';
+    const reports = await prisma.report.findMany({
+      where: status === 'ALL' ? {} : { status },
+      orderBy: { createdAt: 'desc' },
+      include: { reportedBy: { select: { id: true, name: true, email: true, avatarUrl: true } } }
+    });
+
+    const enriched = await Promise.all(reports.map(async (r) => {
+      if (r.targetType === 'VIDEO') {
+        const v = await prisma.video.findUnique({ where: { id: r.targetId }, select: { id: true, title: true, thumbnailUrl: true, status: true, userId: true } });
+        return { ...r, video: v };
+      } else {
+        const c = await prisma.comment.findUnique({ where: { id: r.targetId }, select: { id: true, text: true, userId: true, videoId: true } });
+        return { ...r, comment: c };
+      }
+    }));
+
+    res.json({ reports: enriched });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/admin/reports/:id/resolve', adminRequired, async (req, res) => {
+  try {
+    const r = await prisma.report.update({
+      where: { id: req.params.id },
+      data: { status: 'RESOLVED', adminNote: req.body.note || 'Resolved' }
+    });
+    res.json(r);
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+app.post('/api/admin/reports/:id/dismiss', adminRequired, async (req, res) => {
+  try {
+    const r = await prisma.report.update({
+      where: { id: req.params.id },
+      data: { status: 'DISMISSED', adminNote: req.body.note || 'Dismissed' }
+    });
+    res.json(r);
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+app.get('/api/admin/analytics', adminRequired, async (req, res) => {
+  try {
+    const [users, videos, pending, approved, rejected, viewsAgg, likes, comments, soundtracks, reportsOpen] = await Promise.all([
+      prisma.user.count(),
+      prisma.video.count(),
+      prisma.video.count({ where: { status: 'PENDING' } }),
+      prisma.video.count({ where: { status: 'APPROVED' } }),
+      prisma.video.count({ where: { status: 'REJECTED' } }),
+      prisma.video.aggregate({ _sum: { views: true } }),
+      prisma.videoLike.count(),
+      prisma.comment.count(),
+      prisma.soundtrack.count(),
+      prisma.report.count({ where: { status: 'OPEN' } })
+    ]);
+
+    const topViewed = await prisma.video.findMany({
+      where: { status: 'APPROVED' },
+      orderBy: { views: 'desc' },
+      take: 5,
+      select: { id: true, title: true, views: true, thumbnailUrl: true }
+    });
+
+    const topUploaders = await prisma.user.findMany({
+      orderBy: { videos: { _count: 'desc' } },
+      take: 5,
+      select: { id: true, name: true, email: true, _count: { select: { videos: true } } }
+    });
+
+    res.json({
+      totals: { users, videos, pending, approved, rejected, views: viewsAgg._sum.views || 0, likes, comments, soundtracks, reportsOpen },
+      topViewed,
+      topUploaders
+    });
+  } catch (err) {
+    console.error('ANALYTICS failed:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ---------- PROFILE / AVATAR ----------
+// Upload or replace avatar (multipart: field name "avatar")
+app.post('/api/me/avatar', authRequired, upload.single('avatar'), async (req, res) => {
+  try {
+    const file = req.file;
+    if (!file) return res.status(400).json({ error: 'Avatar file required' });
+    const baseUrl = `${req.protocol}://${req.get('host')}`;
+    const avatarUrl = `${baseUrl}/uploads/${file.filename}`;
+    const user = await prisma.user.update({
+      where: { id: req.user.id },
+      data: { avatarUrl },
+      select: { id: true, name: true, email: true, role: true, avatarUrl: true }
+    });
+    res.json(user);
+  } catch (err) {
+    console.error('AVATAR upload failed:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Remove avatar
+app.delete('/api/me/avatar', authRequired, async (req, res) => {
+  try {
+    const user = await prisma.user.update({
+      where: { id: req.user.id },
+      data: { avatarUrl: null },
+      select: { id: true, name: true, email: true, role: true, avatarUrl: true }
+    });
+    res.json(user);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Admin: set/remove avatar for any user
+app.post('/api/admin/users/:id/avatar', adminRequired, upload.single('avatar'), async (req, res) => {
+  try {
+    const file = req.file;
+    if (!file) return res.status(400).json({ error: 'Avatar file required' });
+    const baseUrl = `${req.protocol}://${req.get('host')}`;
+    const user = await prisma.user.update({
+      where: { id: req.params.id },
+      data: { avatarUrl: `${baseUrl}/uploads/${file.filename}` },
+      select: { id: true, name: true, email: true, role: true, avatarUrl: true }
+    });
+    res.json(user);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get('/api/health', (req, res) => res.json({ ok: true, db: !!process.env.DATABASE_URL }));
+
+app.use((err, req, res, next) => {
+  console.error('SERVER ERROR:', err);
+  res.status(500).json({ error: err.message });
+});
+
+app.get('/api/categories', async (req, res) => {
+  try {
+    const cats = await prisma.category.findMany({ orderBy: { name: 'asc' } });
+    res.json(cats);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ---------- MY VIDEOS (creator dashboard) ----------
+app.get('/api/me/videos', authRequired, async (req, res) => {
+  try {
+    const videos = await prisma.video.findMany({
+      where: { userId: req.user.id },
+      orderBy: { createdAt: 'desc' },
+      include: {
+        _count: { select: { comments: true, likes: true, soundtracks: true } },
+        categories: { include: { category: true } }
+      }
+    });
+    res.json(videos);
+  } catch (err) {
+    console.error('MY VIDEOS failed:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Edit own video metadata
+app.put('/api/me/videos/:id', authRequired, async (req, res) => {
+  try {
+    const video = await prisma.video.findUnique({ where: { id: req.params.id } });
+    if (!video) return res.status(404).json({ error: 'Video not found' });
+    if (video.userId !== req.user.id && req.user.role !== 'ADMIN') {
+      return res.status(403).json({ error: 'Not allowed' });
+    }
+
+    const { title, description, synopsis, categoryIds } = req.body;
+    if (!title || title.trim().length < 3) return res.status(400).json({ error: 'Title must be at least 3 characters' });
+
+    let catIds = [];
+    if (categoryIds) {
+      try { catIds = JSON.parse(categoryIds); } catch { catIds = String(categoryIds).split(',').filter(Boolean); }
+    }
+    catIds = Array.isArray(catIds) ? catIds.filter(Boolean) : [];
+
+    const updated = await prisma.video.update({
+      where: { id: req.params.id },
+      data: {
+        title: title.trim(),
+        description: description || '',
+        synopsis: synopsis || '',
+        categories: catIds.length
+          ? { deleteMany: {}, create: catIds.map(cid => ({ categoryId: cid })) }
+          : { deleteMany: {} }
+      },
+      include: { categories: { include: { category: true } } }
+    });
+    res.json(updated);
+  } catch (err) {
+    console.error('EDIT VIDEO failed:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Delete own video (or admin)
+app.delete('/api/me/videos/:id', authRequired, async (req, res) => {
+  try {
+    const video = await prisma.video.findUnique({ where: { id: req.params.id } });
+    if (!video) return res.status(404).json({ error: 'Video not found' });
+    if (video.userId !== req.user.id && req.user.role !== 'ADMIN') {
+      return res.status(403).json({ error: 'Not allowed' });
+    }
+    await prisma.video.delete({ where: { id: req.params.id } });
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('DELETE VIDEO failed:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Admin: create category
+app.post('/api/admin/categories', adminRequired, async (req, res) => {
+  try {
+    const { name } = req.body;
+    if (!name || !name.trim()) return res.status(400).json({ error: 'Name required' });
+    const slug = name.trim().toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9-]/g, '');
+    const exists = await prisma.category.findUnique({ where: { slug } });
+    if (exists) return res.status(409).json({ error: 'Category already exists' });
+    const cat = await prisma.category.create({ data: { name: name.trim(), slug } });
+    res.status(201).json(cat);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Admin: delete category
+app.delete('/api/admin/categories/:id', adminRequired, async (req, res) => {
+  try {
+    await prisma.category.delete({ where: { id: req.params.id } });
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+if (!process.env.DATABASE_URL) {
+  console.error('FATAL: DATABASE_URL is not set. Check backend/.env');
+  process.exit(1);
+}
+if (process.env.NODE_ENV === 'production' && !process.env.JWT_SECRET) {
+  console.error('FATAL: JWT_SECRET must be set in production.');
+  process.exit(1);
+}
+
+const PORT = process.env.PORT || 5000;
+
+ensureCategories()
+  .catch((e) => console.error('Category seed failed:', e))
+  .finally(() => {
+    app.listen(PORT, () => console.log(`Soldout.com API running on http://localhost:${PORT}`));
+  });

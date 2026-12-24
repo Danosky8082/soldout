@@ -1,0 +1,2400 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Home, Compass, PlaySquare, Upload, MessageSquare,
+  Send, HelpCircle, Search, Menu, Reply, ThumbsUp,
+  Volume2, VolumeX, LogIn, LogOut, ShieldCheck, Users,
+  Film, UserPlus, Ban, Trash2, CheckCircle2, XCircle,
+  Loader2, Music, Info, Plus, Tag, TrendingUp, Clock,
+  Eye, X, Pencil, BarChart3, Clapperboard, ArrowUpDown, RotateCcw,
+  Bell, Flag
+} from 'lucide-react';
+
+const API = 'http://localhost:5000/api';
+
+function getToken() { return localStorage.getItem('soldout_token'); }
+function authHeaders() {
+  const t = getToken();
+  return t ? { Authorization: `Bearer ${t}` } : {};
+}
+
+let refreshingPromise = null;
+
+async function tryRefreshToken() {
+  if (refreshingPromise) return refreshingPromise;
+  refreshingPromise = (async () => {
+    try {
+      const res = await fetch(`${API}/auth/refresh`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include'
+      });
+      if (!res.ok) return null;
+      const data = await res.json();
+      if (data.token) {
+        localStorage.setItem('soldout_token', data.token);
+        if (data.user) localStorage.setItem('soldout_user', JSON.stringify(data.user));
+        if (data.refreshToken) localStorage.setItem('soldout_refresh', data.refreshToken);
+        return data;
+      }
+      return null;
+    } catch { return null; }
+    finally { refreshingPromise = null; }
+  })();
+  return refreshingPromise;
+}
+
+async function apiFetch(path, options = {}) {
+  let res = await fetch(`${API}${path}`, options);
+  if (res.status === 401) {
+    const refreshed = await tryRefreshToken();
+    if (refreshed?.token) {
+      const headers = { ...(options.headers || {}) };
+      headers.Authorization = `Bearer ${refreshed.token}`;
+      res = await fetch(`${API}${path}`, { ...options, headers });
+    }
+  }
+  return res;
+}
+
+function formatViews(n) {
+  if (n >= 1e6) return (n / 1e6).toFixed(1).replace(/\.0$/, '') + 'M';
+  if (n >= 1e3) return (n / 1e3).toFixed(1).replace(/\.0$/, '') + 'K';
+  return String(n);
+}
+
+function formatTime(sec) {
+  const s = Math.max(0, Math.floor(sec || 0));
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
+}
+
+// Probe video file: get duration + capture a thumbnail frame
+function probeVideoFile(file) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const video = document.createElement('video');
+    video.preload = 'metadata';
+    video.muted = true;
+    video.playsInline = true;
+    video.src = url;
+
+    const cleanup = () => { try { URL.revokeObjectURL(url); } catch {} };
+
+    video.onloadedmetadata = () => {
+      const durationSec = video.duration || 0;
+      // Seek to ~1.5s (or 10% of duration, whichever smaller)
+      const seekTo = Math.min(1.5, Math.max(0.1, durationSec * 0.1));
+      const capture = () => {
+        try {
+          const canvas = document.createElement('canvas');
+          const w = video.videoWidth || 640;
+          const h = video.videoHeight || 360;
+          const scale = Math.min(1, 640 / w);
+          canvas.width = Math.round(w * scale);
+          canvas.height = Math.round(h * scale);
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+          canvas.toBlob((blob) => {
+            resolve({
+              durationSec,
+              durationLabel: formatTime(durationSec),
+              thumbnailBlob: blob
+            });
+          }, 'image/jpeg', 0.8);
+        } catch (e) {
+          resolve({ durationSec, durationLabel: formatTime(durationSec), thumbnailBlob: null });
+        } finally {
+          cleanup();
+        }
+      };
+
+      const onSeeked = () => { video.removeEventListener('seeked', onSeeked); capture(); };
+      video.addEventListener('seeked', onSeeked);
+      try { video.currentTime = seekTo; } catch { capture(); }
+    };
+
+    video.onerror = () => { cleanup(); reject(new Error('Could not read video metadata')); };
+  });
+}
+
+
+// Build unlimited-depth comment tree from flat list
+function buildCommentTree(flat) {
+  if (!flat || flat.length === 0) return [];
+  if (!flat.some(c => c.parentId)) return flat; // already nested
+  const map = {};
+  const roots = [];
+  flat.forEach(c => { map[c.id] = { ...c, replies: [] }; });
+  flat.forEach(c => {
+    if (c.parentId && map[c.parentId]) map[c.parentId].replies.push(map[c.id]);
+    else roots.push(map[c.id]);
+  });
+  return roots;
+}
+
+const SoldoutLogo = () => (
+  <div className="flex items-center gap-2 cursor-pointer">
+    <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-red-600 to-amber-500 flex items-center justify-center shadow-md">
+      <span className="text-white font-black text-lg tracking-tighter">S</span>
+    </div>
+    <span className="text-xl font-extrabold tracking-tight text-white">
+      Soldout<span className="text-red-500">.com</span>
+    </span>
+  </div>
+);
+
+function Avatar({ name, url, size = 32, className = '' }) {
+  const initial = (name || 'U')[0].toUpperCase();
+  if (url) {
+    return (
+      <img
+        src={url}
+        alt={name || 'avatar'}
+        style={{ width: size, height: size }}
+        className={`rounded-full object-cover shrink-0 border border-gray-700 ${className}`}
+      />
+    );
+  }
+  return (
+    <div
+      style={{ width: size, height: size, fontSize: Math.max(10, size * 0.4) }}
+      className={`rounded-full bg-red-600 text-white flex items-center justify-center font-bold shrink-0 ${className}`}
+    >
+      {initial}
+    </div>
+  );
+}
+
+function TopProgress({ active }) {
+  return (
+    <div className={`fixed top-0 left-0 right-0 h-0.5 z-[100] transition-opacity ${active ? 'opacity-100' : 'opacity-0'}`}>
+      <div className="h-full bg-gradient-to-r from-red-500 via-amber-400 to-red-500 animate-progress" />
+    </div>
+  );
+}
+
+function FadeIn({ children, keyId }) {
+  return <div key={keyId} className="animate-fadein">{children}</div>;
+}
+
+function VideoCard({ video, onOpen, compact = false }) {
+  const videoRef = useRef(null);
+  const [hovering, setHovering] = useState(false);
+  const [muted, setMuted] = useState(true);
+  const [imgLoaded, setImgLoaded] = useState(false);
+
+  const handleEnter = () => {
+    setHovering(true);
+    const v = videoRef.current;
+    if (!v) return;
+    v.muted = true;
+    setMuted(true);
+    try { v.currentTime = 0; } catch {}
+    v.play().catch(() => {});
+  };
+
+  const handleLeave = () => {
+    setHovering(false);
+    const v = videoRef.current;
+    if (v) { v.pause(); try { v.currentTime = 0; } catch {} }
+  };
+
+  const toggleSound = (e) => {
+    e.stopPropagation();
+    const v = videoRef.current;
+    if (!v) return;
+    v.muted = !v.muted;
+    setMuted(v.muted);
+    if (v.paused) v.play().catch(() => {});
+  };
+
+  return (
+    <div
+      onClick={() => onOpen(video.id)}
+      onMouseEnter={handleEnter}
+      onMouseLeave={handleLeave}
+      className="cursor-pointer group animate-cardin"
+    >
+      <div className={`relative rounded-xl overflow-hidden aspect-video bg-black w-full ${compact ? '' : 'max-w-[260px]'}`}>
+        {!imgLoaded && (
+          <div className="absolute inset-0 bg-gradient-to-r from-gray-900 via-gray-800 to-gray-900 animate-shimmer" />
+        )}
+
+        <img
+          src={video.thumbnailUrl}
+          alt={video.title}
+          onLoad={() => setImgLoaded(true)}
+          className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-500 ${imgLoaded ? 'opacity-100' : 'opacity-0'} ${hovering ? 'opacity-0' : 'opacity-100'}`}
+        />
+
+        <video
+          ref={videoRef}
+          src={video.videoUrl}
+          poster={video.thumbnailUrl}
+          muted={muted}
+          loop
+          playsInline
+          preload="metadata"
+          className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-300 ${hovering ? 'opacity-100' : 'opacity-0'}`}
+        />
+
+        <span className="absolute bottom-1.5 right-1.5 bg-black/80 text-white text-[10px] px-1.5 py-0.5 rounded">
+          {video.duration}
+        </span>
+
+        {hovering && (
+          <button
+            onClick={toggleSound}
+            className="absolute bottom-1.5 left-1.5 bg-black/70 hover:bg-black text-white p-1.5 rounded-full z-10"
+            title={muted ? 'Unmute' : 'Mute'}
+          >
+            {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+          </button>
+        )}
+      </div>
+
+      {!compact && (
+        <>
+          <h3 className="font-semibold mt-2 line-clamp-2 text-sm text-gray-100 max-w-[260px]">{video.title}</h3>
+          <p className="text-xs text-gray-400">
+  {formatViews(video.views)} views • {video._count?.likes || 0} likes • {video._count?.comments || 0} comments
+</p>
+          {video._count?.soundtracks > 0 && (
+  <p className="text-[11px] text-purple-400">
+    ♪ {video._count.soundtracks} soundtrack{video._count.soundtracks > 1 ? 's' : ''}
+  </p>
+)}
+{video.categories?.length > 0 && (
+  <div className="flex gap-1 mt-1 flex-wrap">
+    {video.categories.slice(0, 2).map(({ category }) => (
+      <span key={category.id} className="text-[10px] px-1.5 py-0.5 rounded bg-gray-800 text-gray-300">
+        {category.name}
+      </span>
+    ))}
+  </div>
+)}
+        </>
+      )}
+    </div>
+  );
+}
+
+export default function App() {
+  const [page, setPage] = useState('home');
+  const [videos, setVideos] = useState([]);
+  const [selectedVideo, setSelectedVideo] = useState(null);
+  const [commentText, setCommentText] = useState('');
+  const [replyTo, setReplyTo] = useState(null);
+  const [replyText, setReplyText] = useState('');
+  const [triviaAnswer, setTriviaAnswer] = useState({});
+  const [error, setError] = useState('');
+  const [info, setInfo] = useState('');
+  const [avatarFile, setAvatarFile] = useState(null);
+  const [avatarUploading, setAvatarUploading] = useState(false);
+
+  const [user, setUser] = useState(null);
+  const [authMode, setAuthMode] = useState('login');
+  const [authForm, setAuthForm] = useState({ name: '', email: '', password: '' });
+
+  const [title, setTitle] = useState('');
+  const [desc, setDesc] = useState('');
+  const [synopsis, setSynopsis] = useState('');
+  const [duration, setDuration] = useState('05:00');
+  const [videoFile, setVideoFile] = useState(null);
+  const [thumbFile, setThumbFile] = useState(null);
+const [notifications, setNotifications] = useState([]);
+const [unreadCount, setUnreadCount] = useState(0);
+const [notifOpen, setNotifOpen] = useState(false);
+const [viewedIds, setViewedIds] = useState(() => new Set());
+
+
+  const [uploadProgress, setUploadProgress] = useState(0);
+    const [probing, setProbing] = useState(false);
+    const [autoThumbPreview, setAutoThumbPreview] = useState(null);
+    const [myVideos, setMyVideos] = useState([]);
+    const [myVideosLoading, setMyVideosLoading] = useState(false);
+    const [editingVideo, setEditingVideo] = useState(null); // { id, title, description, synopsis, categoryIds }  
+
+  const [newTrivia, setNewTrivia] = useState({ question: '', options: ['', '', '', ''], answerIndex: 0 });
+
+  const [newTrack, setNewTrack] = useState({ title: '', artist: '', album: '', year: '', audioUrl: '', coverUrl: '', spotifyUrl: '', youtubeUrl: '' });
+
+  const [categories, setCategories] = useState([]);
+  const [activeCategory, setActiveCategory] = useState('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchResults, setSearchResults] = useState(null);
+  const [searchTab, setSearchTab] = useState('videos');
+  const [sortBy, setSortBy] = useState('newest');
+  const [selectedCategoryIds, setSelectedCategoryIds] = useState([]);
+  const [related, setRelated] = useState([]);
+  const [continueWatching, setContinueWatching] = useState([]);
+  const [commentSort, setCommentSort] = useState('newest'); // newest | top
+  const [editingComment, setEditingComment] = useState(null); // { id, text }
+
+
+  // Separate loaders: bar (background) vs overlay (only upload/auth)
+  const [barLoading, setBarLoading] = useState(0);
+  const [blockingLoading, setBlockingLoading] = useState(0);
+  const [commentBusy, setCommentBusy] = useState(false);
+  const [pageKey, setPageKey] = useState(0);
+
+  const beginBar = () => setBarLoading(c => c + 1);
+  const endBar = () => setBarLoading(c => Math.max(0, c - 1));
+  const beginBlocking = () => setBlockingLoading(c => c + 1);
+  const endBlocking = () => setBlockingLoading(c => Math.max(0, c - 1));
+
+  const goTo = (p) => { setPage(p); setPageKey(k => k + 1); };
+
+  const fetchVideos = async () => {
+    beginBar();
+    try {
+      const res = await fetch(`${API}/videos`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      setVideos(await res.json());
+      setError('');
+    } catch (e) { setError('Could not load videos: ' + e.message); }
+    finally { endBar(); }
+  };
+
+  const fetchCategories = async () => {
+  try {
+    const res = await fetch(`${API}/categories`);
+    setCategories(await res.json());
+  } catch {}
+};
+
+const fetchVideosFiltered = async (cat = activeCategory, sort = sortBy) => {
+  beginBar();
+  try {
+    const params = new URLSearchParams();
+    if (cat && cat !== 'all') params.set('category', cat);
+    if (sort) params.set('sort', sort);
+    const res = await fetch(`${API}/videos?${params.toString()}`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    setVideos(await res.json());
+  } catch (e) { setError('Could not load videos: ' + e.message); }
+  finally { endBar(); }
+};
+
+const fetchRelated = async (videoId) => {
+  try {
+    const res = await fetch(`${API}/videos/${videoId}/related`);
+    setRelated(await res.json());
+  } catch {}
+};
+    
+    const fetchMyVideos = async () => {
+  if (!user) return;
+  setMyVideosLoading(true);
+  try {
+    const res = await fetch(`${API}/me/videos`, { headers: authHeaders() });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error);
+    setMyVideos(data);
+  } catch (e) { setError('Could not load your videos: ' + e.message); }
+  finally { setMyVideosLoading(false); }
+};
+
+const fetchContinueWatching = async () => {
+  if (!user) { setContinueWatching([]); return; }
+  try {
+    const res = await fetch(`${API}/me/continue-watching`, { headers: authHeaders() });
+    const data = await res.json();
+    setContinueWatching(Array.isArray(data) ? data : []);
+  } catch { setContinueWatching([]); }
+};
+
+const saveProgress = async (videoId, progressSec) => {
+  if (!user) return;
+  try {
+    await fetch(`${API}/history/${videoId}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...authHeaders() },
+      body: JSON.stringify({ progressSec: Math.floor(progressSec) })
+    });
+  } catch {}
+};
+
+const fetchNotifications = async () => {
+  if (!user) { setNotifications([]); setUnreadCount(0); return; }
+  try {
+    const res = await fetch(`${API}/me/notifications`, { headers: authHeaders() });
+    const data = await res.json();
+    setNotifications(data.notifications || []);
+    setUnreadCount(data.unread || 0);
+  } catch {}
+};
+
+const markAllRead = async () => {
+  try {
+    await fetch(`${API}/me/notifications/read-all`, { method: 'POST', headers: authHeaders() });
+    setUnreadCount(0);
+    setNotifications(prev => prev.map(n => ({ ...n, read: true })));
+  } catch {}
+};
+
+  const uploadAvatar = async (e) => {
+  e.preventDefault();
+  if (!requireAuth('upload avatar')) return;
+  if (!avatarFile) return setError('Please select an image file');
+  setAvatarUploading(true);
+  try {
+    const fd = new FormData();
+    fd.append('avatar', avatarFile);
+    const res = await apiFetch(`/me/avatar`, {
+  method: 'POST',
+  headers: authHeaders(),
+  body: fd
+});
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.error);
+    // update local user + localStorage
+    setUser(json);
+    localStorage.setItem('soldout_user', JSON.stringify(json));
+    // also update any cached comment avatars? simple: refresh video if on watch
+    if (selectedVideo) fetchSingleVideo(selectedVideo.id, { silent: true, noNavigate: true });
+    setAvatarFile(null);
+    setInfo('Profile picture updated!');
+  } catch (e) { setError('Avatar upload failed: ' + e.message); }
+  finally { setAvatarUploading(false); }
+};
+
+const removeAvatar = async () => {
+  if (!requireAuth('remove avatar')) return;
+  try {
+    const res = await apiFetch(`/me/avatar`, { method: 'DELETE', headers: authHeaders() });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.error);
+    setUser(json);
+    localStorage.setItem('soldout_user', JSON.stringify(json));
+    setInfo('Profile picture removed.');
+  } catch (e) { setError(e.message); }
+};
+
+  const fetchSingleVideo = async (id, opts = {}) => {
+  beginBar();
+  try {
+    const headers = { ...authHeaders() };
+    if (opts.silent || viewedIds.has(id)) headers['x-viewed'] = '1';
+    const res = await fetch(`${API}/videos/${id}`, { headers });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    const tree = buildCommentTree(data.comments || []);
+    let progressSec = 0;
+    if (user) {
+      try {
+        const pr = await fetch(`${API}/history/${id}`, { headers: authHeaders() });
+        const pj = await pr.json();
+        progressSec = pj.progressSec || 0;
+      } catch {}
+    }
+    setSelectedVideo({ ...data, comments: tree, progressSec });
+    setViewedIds(prev => new Set(prev).add(id));
+    fetchRelated(id);
+    if (!opts.noNavigate) goTo('watch');
+    setError('');
+  } catch (e) { setError('Could not load video: ' + e.message); }
+  finally { endBar(); }
+};
+
+  useEffect(() => {
+  fetchCategories();
+  fetchVideosFiltered('all', 'newest');
+  const savedUser = localStorage.getItem('soldout_user');
+  if (savedUser) {
+    const parsed = JSON.parse(savedUser);
+    setUser(parsed);
+    // fetch continue watching once user is restored
+    fetch(`${API}/me/continue-watching`, { headers: { Authorization: `Bearer ${localStorage.getItem('soldout_token')}` } })
+      .then(r => r.json()).then(d => setContinueWatching(Array.isArray(d) ? d : []))
+      .catch(() => {});
+    fetch(`${API}/me/notifications`, { headers: { Authorization: `Bearer ${localStorage.getItem('soldout_token')}` } })
+  .then(r => r.json())
+  .then(d => { setNotifications(d.notifications || []); setUnreadCount(d.unread || 0); })
+  .catch(() => {});
+  }
+}, []);
+
+  const submitAuth = async (e) => {
+  e.preventDefault(); setError(''); beginBlocking();
+  try {
+    const endpoint = authMode === 'login' ? '/auth/login' : '/auth/register';
+    const body = authMode === 'login' ? { email: authForm.email, password: authForm.password } : authForm;
+    const res = await fetch(`${API}${endpoint}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Auth failed');
+    localStorage.setItem('soldout_token', data.token);
+    if (data.refreshToken) localStorage.setItem('soldout_refresh', data.refreshToken);
+    localStorage.setItem('soldout_user', JSON.stringify(data.user));
+    setUser(data.user);
+    fetch(`${API}/me/continue-watching`, { headers: { Authorization: `Bearer ${data.token}` } })
+      .then(r => r.json()).then(d => setContinueWatching(Array.isArray(d) ? d : []))
+      .catch(() => {});
+    goTo('home');
+    setAuthForm({ name: '', email: '', password: '' });
+  } catch (e) { setError(e.message); }
+  finally { endBlocking(); }
+};
+
+const logout = async () => {
+  try {
+    await fetch(`${API}/auth/logout`, { method: 'POST', credentials: 'include' });
+  } catch {}
+  localStorage.removeItem('soldout_token');
+  localStorage.removeItem('soldout_refresh');
+  localStorage.removeItem('soldout_user');
+  setUser(null);
+  goTo('home');
+  setContinueWatching([]);
+  setNotifications([]); setUnreadCount(0); setNotifOpen(false);
+};
+
+const requireAuth = (action) => {
+  if (!user) { setError('You need to sign in to ' + action); goTo('auth'); return false; }
+  return true;
+};
+
+const runSearch = async (q) => {
+  const term = q.trim();
+  if (!term) return;
+  beginBar();
+  try {
+    const res = await fetch(`${API}/search?q=${encodeURIComponent(term)}`);
+    const data = await res.json();
+    setSearchResults(data);
+    setSearchQuery(term);
+    setSearchTab('videos');
+    goTo('search');
+  } catch (e) { setError(e.message); }
+  finally { endBar(); }
+};
+
+const selectCategory = (slug) => {
+  setActiveCategory(slug);
+  fetchVideosFiltered(slug, sortBy);
+};
+
+  const handleUpload = async (e) => {
+    e.preventDefault();
+     await tryRefreshToken(); // ensures fresh access token before upload
+  if (!requireAuth('upload videos')) return;
+  if (!videoFile) return setError('Please choose a video file');
+
+  const formData = new FormData();
+  formData.append('title', title);
+  formData.append('description', desc);
+  formData.append('synopsis', synopsis);
+  formData.append('duration', duration);
+  formData.append('video', videoFile);
+  formData.append('categoryIds', JSON.stringify(selectedCategoryIds));
+  if (thumbFile) formData.append('thumbnail', thumbFile);
+
+  setUploadProgress(0);
+  beginBlocking();
+  setError('');
+
+  try {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', `${API}/videos/upload`);
+    const token = getToken();
+    if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+
+    xhr.upload.onprogress = (ev) => {
+      if (ev.lengthComputable) {
+        setUploadProgress(Math.round((ev.loaded / ev.total) * 100));
+      }
+    };
+
+    const json = await new Promise((resolve, reject) => {
+      xhr.onload = () => {
+        try { resolve(JSON.parse(xhr.responseText)); }
+        catch { reject(new Error('Invalid server response')); }
+      };
+      xhr.onerror = () => reject(new Error('Network error during upload'));
+      xhr.send(formData);
+    });
+
+    if (xhr.status >= 200 && xhr.status < 300) {
+      setInfo('Upload complete! Pending admin review.');
+      setTitle(''); setDesc(''); setSynopsis(''); setDuration('05:00');
+      setVideoFile(null); setThumbFile(null); setAutoThumbPreview(null);
+      setSelectedCategoryIds([]);
+      setUploadProgress(0);
+      await fetchVideosFiltered(activeCategory, sortBy);
+      goTo('home');
+    } else {
+      throw new Error(json.error || 'Upload failed');
+    }
+  } catch (err) {
+    setError('Upload failed: ' + err.message);
+  } finally {
+    endBlocking();
+  }
+};
+
+  // ---------- COMMENTS (local update, no page reset) ----------
+  const postComment = async (e, parentId = null) => {
+    e.preventDefault();
+    if (!requireAuth('comment')) return;
+    const text = parentId ? replyText : commentText;
+    if (!text.trim()) return;
+
+    setCommentBusy(true);
+    try {
+      const res = await apiFetch(`/videos/${selectedVideo.id}/comments`, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json', ...authHeaders() },
+  body: JSON.stringify({ text, parentId })
+});
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Comment failed');
+
+      // Append locally to tree without refetching video
+      setSelectedVideo(prev => {
+        if (!prev) return prev;
+        const newComment = { ...json, user: { id: user.id, name: user.name, avatarUrl: user.avatarUrl }, replies: [] };
+        let comments = [...prev.comments];
+
+        if (!parentId) {
+          comments = [newComment, ...comments];
+        } else {
+          const insert = (nodes) => {
+            return nodes.map(n => {
+              if (n.id === parentId) return { ...n, replies: [...(n.replies || []), newComment] };
+              if (n.replies?.length) return { ...n, replies: insert(n.replies) };
+              return n;
+            });
+          };
+          comments = insert(comments);
+        }
+        return {
+          ...prev,
+          comments,
+          _count: { ...prev._count, comments: (prev._count?.comments || 0) + 1 }
+        };
+      });
+
+      if (parentId) { setReplyText(''); setReplyTo(null); }
+      else setCommentText('');
+    } catch (e) { setError('Comment failed: ' + e.message); }
+    finally { setCommentBusy(false); }
+  };
+
+  const likeComment = async (commentId) => {
+  if (!requireAuth('like comments')) return;
+  try {
+    const res = await apiFetch(`/comments/${commentId}/like`, {
+  method: 'POST',
+  headers: authHeaders()
+});
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.error);
+
+    // local tree update
+    const updateTree = (nodes) => nodes.map(n => {
+      if (n.id === commentId) {
+        return {
+          ...n,
+          likedByMe: json.liked,
+          _count: { ...n._count, likes: (n._count?.likes || 0) + (json.liked ? 1 : -1) }
+        };
+      }
+      if (n.replies?.length) return { ...n, replies: updateTree(n.replies) };
+      return n;
+    });
+    setSelectedVideo(prev => ({ ...prev, comments: updateTree(prev.comments) }));
+  } catch (e) { setError(e.message); }
+};
+
+const deleteComment = async (commentId) => {
+  if (!requireAuth('delete comments')) return;
+  if (!confirm('Delete this comment?')) return;
+  try {
+    const res = await apiFetch(`/comments/${commentId}`, {
+  method: 'DELETE',
+  headers: authHeaders()
+});
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.error);
+
+    const removeFromTree = (nodes) => nodes
+      .filter(n => n.id !== commentId)
+      .map(n => ({ ...n, replies: n.replies ? removeFromTree(n.replies) : [] }));
+
+    setSelectedVideo(prev => {
+      const newComments = removeFromTree(prev.comments);
+      return {
+        ...prev,
+        comments: newComments,
+        _count: { ...prev._count, comments: Math.max(0, (prev._count?.comments || 1) - 1) }
+      };
+    });
+  } catch (e) { setError(e.message); }
+};
+
+const saveEditComment = async (commentId, text) => {
+  if (!text.trim()) return;
+  try {
+    const res = await apiFetch(`/comments/${commentId}`, {
+  method: 'PUT',
+  headers: { 'Content-Type': 'application/json', ...authHeaders() },
+  body: JSON.stringify({ text })
+});
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.error);
+
+    const updateTree = (nodes) => nodes.map(n => {
+      if (n.id === commentId) return { ...n, text: json.text };
+      if (n.replies?.length) return { ...n, replies: updateTree(n.replies) };
+      return n;
+    });
+    setSelectedVideo(prev => ({ ...prev, comments: updateTree(prev.comments) }));
+    setEditingComment(null);
+  } catch (e) { setError(e.message); }
+};
+
+const sortedComments = (list) => {
+  const clone = [...(list || [])];
+  if (commentSort === 'top') {
+    clone.sort((a, b) => (b._count?.likes || 0) - (a._count?.likes || 0));
+  }
+  return clone;
+};
+
+  const toggleLike = async () => {
+    if (!requireAuth('like videos')) return;
+    beginBar();
+    try {
+      const res = await apiFetch(`/videos/${selectedVideo.id}/like`, { method: 'POST', headers: authHeaders() });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error);
+      // local toggle
+      setSelectedVideo(prev => ({
+        ...prev,
+        likedByMe: json.liked,
+        _count: { ...prev._count, likes: (prev._count?.likes || 0) + (json.liked ? 1 : -1) }
+      }));
+    } catch (e) { setError(e.message); }
+    finally { endBar(); }
+  };
+
+  const voteTrivia = async (triviaId, idx) => {
+    if (!requireAuth('vote on trivia')) return;
+    beginBar();
+    try {
+      const res = await apiFetch(`/trivia/${triviaId}/vote`, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json', ...authHeaders() },
+  body: JSON.stringify({ choice: idx })
+});
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error);
+      setTriviaAnswer({ ...triviaAnswer, [triviaId]: idx });
+    } catch (e) { setError(e.message); }
+    finally { endBar(); }
+  };
+
+  const submitTrivia = async (e) => {
+    e.preventDefault();
+    if (!requireAuth('add trivia')) return;
+    beginBar();
+    try {
+      const options = newTrivia.options.filter(o => o.trim());
+      const res = await apiFetch(`/videos/${selectedVideo.id}/trivia`, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json', ...authHeaders() },
+  body: JSON.stringify({ question: newTrivia.question, options, answerIndex: newTrivia.answerIndex })
+});
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error);
+      setNewTrivia({ question: '', options: ['', '', '', ''], answerIndex: 0 });
+      // append locally
+      setSelectedVideo(prev => ({ ...prev, trivia: [...prev.trivia, json] }));
+    } catch (e) { setError(e.message); }
+    finally { endBar(); }
+  };
+
+  const addSoundtrack = async (e) => {
+    e.preventDefault();
+    if (!requireAuth('add soundtracks')) return;
+    beginBar();
+    try {
+      const res = await apiFetch(`/videos/${selectedVideo.id}/soundtracks`, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json', ...authHeaders() },
+  body: JSON.stringify(newTrack)
+});
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error);
+      setNewTrack({ title: '', artist: '', album: '', year: '', audioUrl: '', coverUrl: '', spotifyUrl: '', youtubeUrl: '' });
+      // append locally
+      setSelectedVideo(prev => ({
+        ...prev,
+        soundtracks: [...(prev.soundtracks || []), json],
+        _count: { ...prev._count, soundtracks: (prev._count?.soundtracks || 0) + 1 }
+      }));
+    } catch (e) { setError('Add soundtrack failed: ' + e.message); }
+    finally { endBar(); }
+  };
+
+  const removeSoundtrack = async (id) => {
+    if (!requireAuth('delete soundtracks')) return;
+    beginBar();
+    try {
+      const res = await apiFetch(`/soundtracks/${id}`, { method: 'DELETE', headers: authHeaders() });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error);
+      setSelectedVideo(prev => ({
+        ...prev,
+        soundtracks: (prev.soundtracks || []).filter(t => t.id !== id),
+        _count: { ...prev._count, soundtracks: Math.max(0, (prev._count?.soundtracks || 1) - 1) }
+      }));
+    } catch (e) { setError('Delete soundtrack failed: ' + e.message); }
+    finally { endBar(); }
+  };
+
+  const barActive = barLoading > 0;
+  const blockingActive = blockingLoading > 0;
+
+  return (
+    <div className="min-h-screen bg-[#0f0f0f] text-gray-100 font-sans">
+      <TopProgress active={barActive} />
+
+      {blockingActive && (
+  <div className="fixed bottom-4 right-4 z-[90] pointer-events-none">
+    <div className="bg-[#181818] border border-gray-800 rounded-xl px-4 py-2.5 flex items-center gap-2 shadow-xl animate-pop">
+      <Loader2 className="w-4 h-4 text-red-500 animate-spin" />
+      <span className="text-xs text-gray-200">Processing...</span>
+    </div>
+  </div>
+)}
+
+      <header className="sticky top-0 z-50 bg-[#181818] border-b border-gray-800 px-4 py-2.5 flex items-center justify-between">
+        <div className="flex items-center gap-4">
+          <Menu className="w-6 h-6 cursor-pointer text-gray-300" />
+          <div onClick={() => goTo('home')}><SoldoutLogo /></div>
+        </div>
+        <div className="hidden md:flex items-center w-1/3">
+  <input
+    value={searchQuery}
+    onChange={(e) => setSearchQuery(e.target.value)}
+    onKeyDown={(e) => { if (e.key === 'Enter') runSearch(searchQuery); }}
+    placeholder="Search videos, soundtracks..."
+    className="w-full bg-[#121212] border border-gray-700 rounded-l-full px-4 py-1.5 text-gray-200 focus:outline-none focus:ring-2 focus:ring-red-500"
+  />
+  <button
+    onClick={() => runSearch(searchQuery)}
+    className="bg-[#272727] border border-l-0 border-gray-700 rounded-r-full px-5 py-1.5 text-gray-200"
+  >
+    <Search className="w-4 h-4" />
+  </button>
+</div>
+        <div className="flex items-center gap-2">
+            {user && (
+  <div className="relative">
+    <button
+      onClick={() => {
+        setNotifOpen(o => !o);
+        if (!notifOpen) fetchNotifications();
+      }}
+      className="relative p-2 rounded-full bg-[#272727] hover:bg-gray-700 text-gray-200 transition"
+      title="Notifications"
+    >
+      <Bell className="w-4 h-4" />
+      {unreadCount > 0 && (
+        <span className="absolute -top-1 -right-1 bg-red-600 text-white text-[10px] font-bold rounded-full px-1.5 py-0.5 min-w-[16px] text-center">
+          {unreadCount > 9 ? '9+' : unreadCount}
+        </span>
+      )}
+    </button>
+
+    {notifOpen && (
+      <div className="absolute right-0 mt-2 w-80 bg-[#181818] border border-gray-800 rounded-xl shadow-xl z-50 max-h-[400px] overflow-hidden">
+        <div className="flex items-center justify-between px-3 py-2 border-b border-gray-800">
+          <span className="text-sm font-bold text-white">Notifications</span>
+          <button onClick={markAllRead} className="text-xs text-red-400 hover:text-red-300">Mark all read</button>
+        </div>
+        <div className="max-h-[340px] overflow-y-auto custom-scroll category-scroll">
+          {notifications.length === 0 ? (
+            <p className="text-xs text-gray-400 p-3">No notifications yet.</p>
+          ) : notifications.map(n => (
+            <div
+              key={n.id}
+              onClick={async () => {
+                if (!n.read) {
+                  await fetch(`${API}/me/notifications/${n.id}/read`, { method: 'POST', headers: authHeaders() });
+                  setNotifications(prev => prev.map(x => x.id === n.id ? { ...x, read: true } : x));
+                  setUnreadCount(c => Math.max(0, c - 1));
+                }
+                if (n.link) { fetchSingleVideo(n.link); setNotifOpen(false); }
+              }}
+              className={`px-3 py-2 border-b border-gray-800 cursor-pointer hover:bg-[#272727] ${n.read ? 'opacity-70' : ''}`}
+            >
+              <p className="text-xs text-gray-200">{n.message}</p>
+              <p className="text-[10px] text-gray-500 mt-0.5">{new Date(n.createdAt).toLocaleString()}</p>
+            </div>
+          ))}
+        </div>
+      </div>
+    )}
+  </div>
+)}
+          {user?.role === 'ADMIN' && (
+            <button onClick={() => goTo('admin')} className="flex items-center gap-1 bg-amber-600 hover:bg-amber-700 text-white px-3 py-2 rounded-full text-sm font-medium transition">
+              <ShieldCheck className="w-4 h-4" /> Admin
+            </button>
+          )}
+          <button onClick={() => goTo('upload')} className="flex items-center gap-2 bg-red-600 hover:bg-red-700 text-white px-4 py-2 rounded-full font-medium text-sm transition">
+            <Upload className="w-4 h-4" /> Upload
+          </button>
+          {user ? (
+  <div className="flex items-center gap-2">
+    <button
+      onClick={() => goTo('profile')}
+      className="flex items-center gap-2 bg-[#272727] hover:bg-gray-700 text-gray-200 px-2 py-1.5 rounded-full text-sm transition"
+      title="My Profile"
+    >
+      <Avatar name={user.name} url={user.avatarUrl} size={24} />
+      <span className="hidden md:inline">{user.name}</span>
+    </button>
+    <button
+      onClick={logout}
+      className="p-2 rounded-full bg-[#272727] hover:bg-gray-700 text-gray-200 transition"
+      title="Logout"
+    >
+      <LogOut className="w-4 h-4" />
+    </button>
+  </div>
+) : (
+            <button onClick={() => goTo('auth')} className="flex items-center gap-1 bg-white text-black px-3 py-2 rounded-full text-sm font-semibold transition hover:bg-gray-200">
+              <LogIn className="w-4 h-4" /> Sign in
+            </button>
+          )}
+        </div>
+      </header>
+
+      {error && (
+        <div className="bg-red-900/40 border-b border-red-700 text-red-200 text-sm px-4 py-2 flex justify-between animate-fadein">
+          <span>{error}</span><button onClick={() => setError('')} className="underline">dismiss</button>
+        </div>
+      )}
+      {info && (
+        <div className="bg-green-900/40 border-b border-green-700 text-green-200 text-sm px-4 py-2 flex justify-between animate-fadein">
+          <span>{info}</span><button onClick={() => setInfo('')} className="underline">dismiss</button>
+        </div>
+      )}
+
+      <div className="flex">
+        <aside className="w-56 hidden md:flex flex-col gap-1 p-3 sticky top-14 h-[calc(100vh-56px)] bg-[#181818] border-r border-gray-800">
+          <SidebarBtn icon={<Home />} label="Home" active={page === 'home'} onClick={() => goTo('home')} />
+          <SidebarBtn icon={<PlaySquare />} label="Shorts" />
+          <SidebarBtn icon={<Compass />} label="Explore" />
+          <SidebarBtn icon={<Upload />} label="Upload Video" active={page === 'upload'} onClick={() => goTo('upload')} />
+          <SidebarBtn icon={<MessageSquare />} label="Comments" />
+          <SidebarBtn
+  icon={<Clapperboard />}
+  label="My Videos"
+  active={page === 'my-videos'}
+  onClick={() => { goTo('my-videos'); fetchMyVideos(); }}
+/>
+          {user?.role === 'ADMIN' && (
+            <SidebarBtn icon={<ShieldCheck />} label="Admin Review" active={page === 'admin'} onClick={() => goTo('admin')} />
+          )}
+        </aside>
+
+        <main className="flex-1 p-4 md:p-6 max-w-[1400px] mx-auto">
+          <FadeIn keyId={pageKey}>
+            {page === 'home' && (
+              <>
+                <div className="flex items-center gap-2 overflow-x-auto pb-4 category-scroll">
+  <button
+    onClick={() => selectCategory('all')}
+    className={`px-3 py-1.5 rounded-lg text-sm font-medium whitespace-nowrap transition ${activeCategory === 'all' ? 'bg-white text-black' : 'bg-[#272727] text-gray-300 hover:bg-gray-700'}`}
+  >
+    All
+  </button>
+
+  {categories.slice(0, 12).map(c => (
+    <button
+      key={c.id}
+      onClick={() => selectCategory(c.slug)}
+      className={`px-3 py-1.5 rounded-lg text-sm font-medium whitespace-nowrap transition ${activeCategory === c.slug ? 'bg-white text-black' : 'bg-[#272727] text-gray-300 hover:bg-gray-700'}`}
+    >
+      {c.name}
+    </button>
+  ))}
+
+  {categories.length > 12 && (
+    <select
+      value={categories.some(c => c.slug === activeCategory) && !categories.slice(0, 12).some(c => c.slug === activeCategory) ? activeCategory : ''}
+      onChange={(e) => e.target.value && selectCategory(e.target.value)}
+      className="bg-[#272727] border border-gray-700 rounded-lg px-2 py-1.5 text-xs text-gray-300"
+    >
+      <option value="">More ▾</option>
+      {categories.slice(12).map(c => (
+        <option key={c.id} value={c.slug}>{c.name}</option>
+      ))}
+    </select>
+  )}
+
+  <div className="ml-auto flex items-center gap-2">
+    <select
+      value={sortBy}
+      onChange={(e) => { setSortBy(e.target.value); fetchVideosFiltered(activeCategory, e.target.value); }}
+      className="bg-[#181818] border border-gray-700 rounded-lg px-2 py-1.5 text-xs text-gray-300"
+    >
+      <option value="newest">Newest</option>
+      <option value="views">Most Viewed</option>
+      <option value="oldest">Oldest</option>
+    </select>
+  </div>
+</div>
+
+{user && continueWatching.length > 0 && (
+  <div className="mb-6">
+    <div className="flex items-center gap-2 mb-2">
+      <Clock className="w-4 h-4 text-red-500" />
+      <h3 className="text-sm font-bold text-white">Continue Watching</h3>
+    </div>
+    <div className="flex gap-4 overflow-x-auto pb-2 category-scroll">
+      {continueWatching.map(v => {
+        const pct = Math.min(100, Math.round((v.progressSec || 0) * 100 / 60)); // rough % for 1 min default; better compute below
+        return (
+          <div key={v.id} onClick={() => fetchSingleVideo(v.id)} className="w-56 shrink-0 cursor-pointer group">
+            <div className="relative rounded-xl overflow-hidden aspect-video bg-black">
+              <img src={v.thumbnailUrl} alt={v.title} className="w-full h-full object-cover" />
+              <div className="absolute bottom-0 left-0 right-0 h-1 bg-black/60">
+                <div className="h-full bg-red-600" style={{ width: `${Math.min(100, (v.progressSec / 600) * 100)}%` }} />
+              </div>
+              <span className="absolute bottom-2 right-2 bg-black/80 text-white text-[10px] px-1.5 py-0.5 rounded flex items-center gap-1">
+                <RotateCcw className="w-3 h-3" /> {formatTime(v.progressSec)}
+              </span>
+            </div>
+            <p className="text-xs font-semibold mt-1 line-clamp-2 text-gray-100">{v.title}</p>
+          </div>
+        );
+      })}
+    </div>
+  </div>
+)}
+                {videos.length === 0 ? (
+                  <p className="text-gray-400">No approved videos yet. Sign in and upload one — it will appear after admin approval.</p>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+                    {videos.map((v) => <VideoCard key={v.id} video={v} onOpen={fetchSingleVideo} />)}
+                  </div>
+                )}
+              </>
+            )}
+
+            {page === 'watch' && selectedVideo && (
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                <div className="lg:col-span-2 space-y-6">
+                  <div className="rounded-xl overflow-hidden bg-black aspect-video">
+                    <video
+  src={selectedVideo.videoUrl}
+  controls
+  className="w-full h-full"
+  onLoadedMetadata={(e) => {
+    if (selectedVideo.progressSec && selectedVideo.progressSec > 2) {
+      try { e.target.currentTime = selectedVideo.progressSec; } catch {}
+    }
+  }}
+  onTimeUpdate={(e) => {
+    const t = e.target.currentTime;
+    // throttle saves every 5 seconds
+    if (Math.floor(t) % 5 === 0 && t > 0) {
+      saveProgress(selectedVideo.id, t);
+    }
+  }}
+  onPause={(e) => saveProgress(selectedVideo.id, e.target.currentTime)}
+/>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <h1 className="text-xl font-bold text-white">{selectedVideo.title}</h1>
+                    <button onClick={toggleLike} className={`flex items-center gap-1 px-3 py-1.5 rounded-full text-sm transition ${selectedVideo.likedByMe ? 'bg-red-600 text-white' : 'bg-[#272727] text-gray-200 hover:bg-gray-700'}`}>
+                      <ThumbsUp className="w-4 h-4" /> {selectedVideo._count?.likes || 0}
+                    </button>
+                  </div>
+                  <div className="flex items-center gap-3">
+  <button
+    onClick={async () => {
+      const reason = prompt('Why are you reporting this video?');
+      if (!reason) return;
+      beginBar();
+      try {
+        const res = await fetch(`${API}/reports`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...authHeaders() },
+          body: JSON.stringify({ targetType: 'VIDEO', targetId: selectedVideo.id, reason })
+        });
+        const json = await res.json();
+        if (!res.ok) throw new Error(json.error);
+        setInfo('Report submitted. Thank you!');
+      } catch (e) { setError('Report failed: ' + e.message); }
+      finally { endBar(); }
+    }}
+    className="text-xs text-gray-400 hover:text-amber-400 flex items-center gap-1"
+  >
+    <Flag className="w-3 h-3" /> Report video
+  </button>
+</div>
+
+                  {selectedVideo.categories?.length > 0 && (
+  <div className="flex flex-wrap gap-2">
+    {selectedVideo.categories.map(({ category }) => (
+      <button
+        key={category.id}
+        onClick={() => { selectCategory(category.slug); goTo('home'); }}
+        className="text-xs px-2 py-1 rounded-full bg-[#272727] hover:bg-gray-700 text-gray-300 transition flex items-center gap-1"
+      >
+        <Tag className="w-3 h-3" /> {category.name}
+      </button>
+    ))}
+  </div>
+                                  )}
+                                  <p className="text-xs text-gray-400">{formatViews(selectedVideo.views)} views</p>
+
+                  <div className="bg-[#181818] border border-gray-800 rounded-xl p-5">
+                    
+                    <div className="flex items-center justify-between mb-4">
+  <h2 className="font-bold text-lg text-white">Comments ({selectedVideo._count?.comments ?? selectedVideo.comments.length})</h2>
+  <div className="flex items-center gap-2">
+    {commentBusy && <Loader2 className="w-4 h-4 text-red-500 animate-spin" />}
+    <select
+      value={commentSort}
+      onChange={(e) => setCommentSort(e.target.value)}
+      className="bg-[#121212] border border-gray-700 rounded px-2 py-1 text-xs text-gray-300"
+    >
+      <option value="newest">Newest</option>
+      <option value="top">Top</option>
+    </select>
+  </div>
+</div>
+
+                    <form onSubmit={(e) => postComment(e, null)} className="flex gap-3 mb-6">
+                      <input value={commentText} onChange={(e) => setCommentText(e.target.value)} placeholder={user ? 'Add a public comment...' : 'Sign in to comment...'} className="flex-1 bg-transparent border-b border-gray-700 focus:border-red-500 outline-none px-2 py-1 text-gray-100" />
+                      <button type="submit" disabled={commentBusy} className="bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white px-4 py-1.5 rounded-full flex items-center gap-1 text-sm transition">
+                        <Send className="w-4 h-4" /> Post
+                      </button>
+                    </form>
+
+                    <div className="space-y-5 max-h-[420px] overflow-y-auto pr-2 custom-scroll category-scroll">
+                        {sortedComments(selectedVideo.comments).map((c) => (
+                        <CommentThread
+  key={c.id}
+  comment={c}
+  depth={0}
+  replyTo={replyTo}
+  setReplyTo={setReplyTo}
+  replyText={replyText}
+  setReplyText={setReplyText}
+  onSubmitReply={(e, parentId) => postComment(e, parentId)}
+  requireAuth={requireAuth}
+  busy={commentBusy}
+  user={user}
+  onLike={likeComment}
+  onDelete={deleteComment}
+  onEdit={saveEditComment}
+  editingComment={editingComment}
+  setEditingComment={setEditingComment}
+/>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="space-y-4">
+  {/* Up Next — hover-to-play thumbnails */}
+  <div>
+  <h3 className="font-bold text-white mb-2">Up Next on Soldout</h3>
+  <div className="space-y-2 max-h-[260px] overflow-y-auto pr-2 custom-scroll category-scroll">
+    {(related.length ? related : videos.filter(v => v.id !== selectedVideo.id)).map((v) => (
+      <div key={v.id} className="flex gap-2 items-center">
+        <div className="w-28 shrink-0">
+          <VideoCard video={v} onOpen={fetchSingleVideo} compact />
+        </div>
+        <div className="min-w-0 flex-1 cursor-pointer" onClick={() => fetchSingleVideo(v.id)}>
+          <p className="text-xs font-semibold line-clamp-2 text-gray-100">{v.title}</p>
+          <p className="text-[11px] text-gray-400">{formatViews(v.views)} views</p>
+        </div>
+      </div>
+    ))}
+  </div>
+</div>
+
+  {/* Tabbed Synopsis / Soundtracks / Trivia */}
+  <VideoInfoTabs
+    selectedVideo={selectedVideo}
+    user={user}
+    triviaAnswer={triviaAnswer}
+    voteTrivia={voteTrivia}
+    newTrivia={newTrivia}
+    setNewTrivia={setNewTrivia}
+    submitTrivia={submitTrivia}
+    newTrack={newTrack}
+    setNewTrack={setNewTrack}
+    addSoundtrack={addSoundtrack}
+    removeSoundtrack={removeSoundtrack}
+  />
+</div>
+</div>
+)}{page === 'search' && searchResults && (
+  <div className="animate-fadein">
+    <h1 className="text-xl font-bold text-white mb-3">
+      Search results for "{searchQuery}"
+    </h1>
+
+    <div className="flex gap-2 mb-5">
+      {['videos', 'soundtracks'].map(t => (
+        <button
+          key={t}
+          onClick={() => setSearchTab(t)}
+          className={`px-3 py-1.5 rounded-lg text-sm font-medium transition ${searchTab === t ? 'bg-white text-black' : 'bg-[#272727] text-gray-300 hover:bg-gray-700'}`}
+        >
+          {t === 'videos' ? `Videos (${searchResults.videos.length})` : `Soundtracks (${searchResults.soundtracks.length})`}
+        </button>
+      ))}
+    </div>
+
+    {searchTab === 'videos' && (
+      searchResults.videos.length === 0 ? (
+        <p className="text-gray-400">No videos match "{searchQuery}".</p>
+      ) : (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+          {searchResults.videos.map(v => <VideoCard key={v.id} video={v} onOpen={fetchSingleVideo} />)}
+        </div>
+      )
+    )}
+
+    {searchTab === 'soundtracks' && (
+      searchResults.soundtracks.length === 0 ? (
+        <p className="text-gray-400">No soundtracks match "{searchQuery}".</p>
+      ) : (
+        <div className="space-y-2">
+          {searchResults.soundtracks.map(s => (
+            <div
+              key={s.id}
+              onClick={() => fetchSingleVideo(s.video.id)}
+              className="flex gap-3 items-center bg-[#181818] border border-gray-800 rounded-lg p-3 cursor-pointer hover:bg-[#272727] transition"
+            >
+              <img src={s.video.thumbnailUrl} alt={s.title} className="w-20 h-14 rounded object-cover" />
+              <div className="flex-1 min-w-0">
+                <p className="text-sm font-semibold text-gray-100 truncate">{s.title} — {s.artist}</p>
+                <p className="text-xs text-gray-400 truncate">from video: {s.video.title}</p>
+              </div>
+              <Music className="w-4 h-4 text-purple-400" />
+            </div>
+          ))}
+        </div>
+      )
+    )}
+  </div>
+)}
+
+{page === 'my-videos' && (
+  <div className="animate-fadein">
+    <div className="flex items-center gap-3 mb-5">
+      <Clapperboard className="w-6 h-6 text-red-500" />
+      <h1 className="text-2xl font-bold text-white">My Videos</h1>
+    </div>
+
+    {!user && (
+      <p className="text-gray-400">Sign in to see your uploads and moderation status.</p>
+    )}
+
+    {user && myVideosLoading && (
+      <div className="flex items-center gap-2 text-gray-400 text-sm">
+        <Loader2 className="w-4 h-4 animate-spin" /> Loading your videos...
+      </div>
+    )}
+
+    {user && !myVideosLoading && myVideos.length === 0 && (
+      <p className="text-gray-400">
+        You haven't uploaded any videos yet. Click <b>Upload</b> to submit one.
+      </p>
+    )}
+
+    {user && !myVideosLoading && myVideos.length > 0 && (
+      <div className="space-y-4">
+        {myVideos.map(v => (
+          <div key={v.id} className="bg-[#181818] border border-gray-800 rounded-xl p-4 flex gap-4">
+            <div className="w-48 h-28 bg-black rounded-lg overflow-hidden shrink-0 relative">
+              <img src={v.thumbnailUrl} alt={v.title} className="w-full h-full object-cover" />
+              <span className={`absolute top-1.5 left-1.5 text-[10px] px-1.5 py-0.5 rounded font-semibold ${
+                v.status === 'PENDING' ? 'bg-amber-600 text-white' :
+                v.status === 'APPROVED' ? 'bg-green-600 text-white' :
+                'bg-red-600 text-white'
+              }`}>{v.status}</span>
+            </div>
+
+            <div className="flex-1 min-w-0">
+              <div className="flex items-center gap-2">
+  <Avatar name={user.name} url={user.avatarUrl} size={20} />
+  <div className="flex items-center gap-2">
+  <Avatar name={v.user?.name || 'U'} url={v.user?.avatarUrl} size={24} />
+  <h3 className="font-bold text-white">{v.title}</h3>
+</div>
+</div>
+              <p className="text-xs text-gray-400 mt-1">
+                {formatViews(v.views)} views • {v._count?.likes || 0} likes • {v._count?.comments || 0} comments • {v._count?.soundtracks || 0} soundtracks
+              </p>
+
+              {v.categories?.length > 0 && (
+                <div className="flex gap-1 mt-2 flex-wrap">
+                  {v.categories.map(({ category }) => (
+                    <span key={category.id} className="text-[10px] px-1.5 py-0.5 rounded bg-gray-800 text-gray-300">
+                      {category.name}
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              {v.moderationNote && v.status !== 'APPROVED' && (
+                <p className="text-xs text-amber-300 mt-2">Moderation note: {v.moderationNote}</p>
+              )}
+
+              <div className="flex gap-2 mt-3">
+                {v.status === 'APPROVED' && (
+                  <button
+                    onClick={() => fetchSingleVideo(v.id)}
+                    className="text-xs bg-red-600 hover:bg-red-700 text-white px-3 py-1.5 rounded-full transition flex items-center gap-1"
+                  >
+                    <PlaySquare className="w-3 h-3" /> Watch
+                  </button>
+                )}
+                <button
+                  onClick={() => setEditingVideo({
+                    id: v.id,
+                    title: v.title,
+                    description: v.description || '',
+                    synopsis: v.synopsis || '',
+                    categoryIds: (v.categories || []).map(c => c.category.id)
+                  })}
+                  className="text-xs bg-[#272727] hover:bg-gray-700 text-gray-200 px-3 py-1.5 rounded-full transition flex items-center gap-1"
+                >
+                  <Pencil className="w-3 h-3" /> Edit
+                </button>
+                <button
+                  onClick={async () => {
+                    if (!confirm(`Delete "${v.title}"? This cannot be undone.`)) return;
+                    beginBar();
+                    try {
+                      const res = await fetch(`${API}/me/videos/${v.id}`, {
+                        method: 'DELETE',
+                        headers: authHeaders()
+                      });
+                      const json = await res.json();
+                      if (!res.ok) throw new Error(json.error);
+                      await fetchMyVideos();
+                    } catch (e) {
+                      setError('Delete failed: ' + e.message);
+                    } finally {
+                      endBar();
+                    }
+                  }}
+                  className="text-xs bg-red-900/60 hover:bg-red-900 text-red-200 px-3 py-1.5 rounded-full transition flex items-center gap-1"
+                >
+                  <Trash2 className="w-3 h-3" /> Delete
+                </button>
+              </div>
+            </div>
+          </div>
+        ))}
+      </div>
+    )}
+  </div>
+)}
+
+            {page === 'upload' && (
+              <div className="max-w-xl mx-auto bg-[#181818] border border-gray-800 p-6 rounded-xl shadow-sm animate-fadein">
+                <h1 className="text-2xl font-bold mb-4 text-white">Upload Video to Soldout.com</h1>
+                <p className="text-xs text-gray-400 mb-4">All uploads pass through moderation and start as <b>PENDING</b> until approved by an admin.</p>
+                <form onSubmit={handleUpload} className="space-y-4">
+                  <input required value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Video Title (3–120 chars)" className="w-full bg-[#121212] border border-gray-700 p-2 rounded-lg text-gray-100" />
+                  <textarea value={desc} onChange={(e) => setDesc(e.target.value)} placeholder="Description" className="w-full bg-[#121212] border border-gray-700 p-2 rounded-lg text-gray-100" />
+                  <textarea value={synopsis} onChange={(e) => setSynopsis(e.target.value)} placeholder="Synopsis (IMDb-style plot summary)" rows={4} className="w-full bg-[#121212] border border-gray-700 p-2 rounded-lg text-gray-100" />
+                  <input value={duration} onChange={(e) => setDuration(e.target.value)} placeholder="Auto-detected duration (editable)" className="w-full bg-[#121212] border border-gray-700 p-2 rounded-lg text-gray-100" />
+                  <div>
+  <label className="block text-sm font-medium mb-1 text-gray-300">Categories (select one or more)</label>
+  <div className="flex flex-wrap gap-2">
+    {categories.map(c => {
+      const active = selectedCategoryIds.includes(c.id);
+      return (
+        <button
+          type="button"
+          key={c.id}
+          onClick={() => setSelectedCategoryIds(prev =>
+            active ? prev.filter(x => x !== c.id) : [...prev, c.id]
+          )}
+          className={`px-3 py-1 rounded-full text-xs transition ${active ? 'bg-red-600 text-white' : 'bg-[#272727] text-gray-300 hover:bg-gray-700'}`}
+        >
+          {c.name}
+        </button>
+      );
+    })}
+  </div>
+</div>
+                                  <div>
+                    <label className="block text-sm font-medium mb-1 text-gray-300">Video File (MP4/WebM, max 200MB)</label>
+                    <input
+  required
+  type="file"
+  accept="video/*"
+  onChange={async (e) => {
+    const f = e.target.files[0];
+    setVideoFile(f || null);
+    setAutoThumbPreview(null);
+    if (!f) return;
+    setProbing(true);
+    try {
+      const info = await probeVideoFile(f);
+      setDuration(info.durationLabel || '05:00');
+      if (info.thumbnailBlob) {
+        // create a File from the blob so upload includes it if user didn't pick a custom thumb
+        const autoFile = new File([info.thumbnailBlob], 'auto-thumb.jpg', { type: 'image/jpeg' });
+        setAutoThumbPreview(URL.createObjectURL(info.thumbnailBlob));
+        if (!thumbFile) setThumbFile(autoFile);
+      }
+    } catch (err) {
+      // non-fatal: keep user's manual duration
+    } finally {
+      setProbing(false);
+    }
+  }}
+  className="text-gray-300"
+                                      />
+                                      {probing && (
+  <p className="text-xs text-amber-400 flex items-center gap-1 mt-1">
+    <Loader2 className="w-3 h-3 animate-spin" /> Reading duration & generating thumbnail...
+  </p>
+)}
+{autoThumbPreview && (
+  <p className="text-xs text-green-400 mt-1">Auto thumbnail captured — upload your own to override.</p>
+)}
+                  </div>
+                  <div>
+                    <label className="block text-sm font-medium mb-1 text-gray-300">Thumbnail Image (JPG/PNG/WebP, max 5MB)</label>
+                    <input
+  type="file"
+  accept="image/*"
+  onChange={(e) => {
+    const f = e.target.files[0];
+    setThumbFile(f || null);
+    if (f) setAutoThumbPreview(null);
+  }}
+  className="text-gray-300"
+/>
+{autoThumbPreview && (
+  <img
+    src={autoThumbPreview}
+    alt="Auto thumbnail"
+    className="mt-2 w-40 h-24 object-cover rounded-lg border border-gray-700"
+  />
+                                      )}
+                                      
+                  </div>
+                  {uploadProgress > 0 && (
+  <div>
+    <div className="flex justify-between text-xs text-gray-400 mb-1">
+      <span>Uploading...</span>
+      <span>{uploadProgress}%</span>
+    </div>
+    <div className="w-full bg-[#121212] border border-gray-700 rounded-full h-2 overflow-hidden">
+      <div
+        className="h-full bg-gradient-to-r from-red-500 to-amber-500 transition-all duration-200"
+        style={{ width: `${uploadProgress}%` }}
+      />
+    </div>
+  </div>
+)}
+                  <button type="submit" className="w-full bg-red-600 hover:bg-red-700 text-white py-2.5 rounded-full font-bold transition">Submit for Review</button>
+                </form>
+              </div>
+            )}
+
+            {page === 'auth' && (
+              <div className="max-w-md mx-auto bg-[#181818] border border-gray-800 p-6 rounded-xl mt-10 animate-fadein">
+                <h1 className="text-2xl font-bold mb-4 text-white">{authMode === 'login' ? 'Sign in to Soldout.com' : 'Create your Soldout account'}</h1>
+                <form onSubmit={submitAuth} className="space-y-3">
+                  {authMode === 'register' && (
+                    <input required value={authForm.name} onChange={(e) => setAuthForm({ ...authForm, name: e.target.value })} placeholder="Full name" className="w-full bg-[#121212] border border-gray-700 p-2 rounded-lg text-gray-100" />
+                  )}
+                  <input required type="email" value={authForm.email} onChange={(e) => setAuthForm({ ...authForm, email: e.target.value })} placeholder="Email" className="w-full bg-[#121212] border border-gray-700 p-2 rounded-lg text-gray-100" />
+                  <input required type="password" value={authForm.password} onChange={(e) => setAuthForm({ ...authForm, password: e.target.value })} placeholder="Password (min 6 chars)" className="w-full bg-[#121212] border border-gray-700 p-2 rounded-lg text-gray-100" />
+                  <button type="submit" className="w-full bg-red-600 hover:bg-red-700 text-white py-2.5 rounded-full font-bold transition">{authMode === 'login' ? 'Sign in' : 'Register'}</button>
+                </form>
+                <p className="text-sm text-gray-400 mt-4 text-center">
+                  {authMode === 'login' ? "Don't have an account?" : 'Already have an account?'}{' '}
+                  <button onClick={() => setAuthMode(authMode === 'login' ? 'register' : 'login')} className="text-red-400 underline">{authMode === 'login' ? 'Register' : 'Sign in'}</button>
+                </p>
+              </div>
+            )}
+
+            {page === 'profile' && (
+  <div className="max-w-lg mx-auto bg-[#181818] border border-gray-800 rounded-xl p-6 animate-fadein">
+    <div className="flex items-center gap-3 mb-4">
+      <h1 className="text-2xl font-bold text-white">My Profile</h1>
+    </div>
+
+    {!user ? (
+      <p className="text-gray-400">Please sign in.</p>
+    ) : (
+      <>
+        <div className="flex items-center gap-4 mb-5">
+          <Avatar name={user.name} url={user.avatarUrl} size={72} />
+          <div>
+            <p className="text-lg font-bold text-white">{user.name}</p>
+            <p className="text-xs text-gray-400">{user.email} • {user.role}</p>
+          </div>
+        </div>
+
+        <form onSubmit={uploadAvatar} className="space-y-3">
+          <div>
+            <label className="block text-xs text-gray-400 mb-1">Upload profile picture (JPG/PNG/WebP)</label>
+            <input
+              type="file"
+              accept="image/*"
+              onChange={(e) => setAvatarFile(e.target.files[0] || null)}
+              className="text-gray-300"
+            />
+          </div>
+
+          <button
+            type="submit"
+            disabled={avatarUploading || !avatarFile}
+            className="w-full bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white py-2 rounded-full font-semibold transition"
+          >
+            {avatarUploading ? 'Uploading...' : 'Save Picture'}
+          </button>
+        </form>
+
+        {user.avatarUrl && (
+          <button
+            onClick={removeAvatar}
+            className="w-full mt-2 bg-[#272727] hover:bg-gray-700 text-gray-200 py-2 rounded-full text-sm font-semibold transition"
+          >
+            Remove Picture
+          </button>
+        )}
+      </>
+    )}
+  </div>
+)}
+
+            {page === 'admin' && (
+              user?.role === 'ADMIN' ? <AdminPanel /> : <p className="text-red-400">Admin access required.</p>
+            )}
+          </FadeIn>
+        </main>
+      </div>
+
+          {editingVideo && (
+  <EditVideoModal
+    editingVideo={editingVideo}
+    setEditingVideo={setEditingVideo}
+    categories={categories}
+    onSave={fetchMyVideos}
+  />
+)}
+
+      <style>{`
+        @keyframes progress { 0% { width: 0%; } 50% { width: 75%; } 100% { width: 100%; } }
+        .animate-progress { animation: progress 0.8s ease-in-out infinite; }
+        @keyframes fadein { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
+        .animate-fadein { animation: fadein 0.3s ease-out; }
+        @keyframes cardin { from { opacity: 0; transform: scale(0.97); } to { opacity: 1; transform: scale(1); } }
+        .animate-cardin { animation: cardin 0.25s ease-out; }
+        @keyframes pop { from { opacity: 0; transform: scale(0.9); } to { opacity: 1; transform: scale(1); } }
+        .animate-pop { animation: pop 0.2s ease-out; }
+        @keyframes shimmer { 0% { background-position: -400px 0; } 100% { background-position: 400px 0; } }
+        .animate-shimmer { background-size: 800px 100%; animation: shimmer 1.2s linear infinite; }
+        .custom-scroll::-webkit-scrollbar { width: 6px; }
+        .custom-scroll::-webkit-scrollbar-track { background: #121212; border-radius: 4px; }
+        .custom-scroll::-webkit-scrollbar-thumb { background: #3a3a3a; border-radius: 4px; }
+        .custom-scroll::-webkit-scrollbar-thumb:hover { background: #555; }
+
+
+        /* Stylish subtle category scrollbar */
+.category-scroll {
+  scrollbar-width: thin;                 /* Firefox */
+  scrollbar-color: rgba(255,255,255,0.12) transparent;
+  -webkit-overflow-scrolling: touch;
+}
+.category-scroll::-webkit-scrollbar {
+  height: 6px;
+  background: transparent;
+}
+.category-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.category-scroll::-webkit-scrollbar-thumb {
+  background: rgba(255,255,255,0.10);
+  border-radius: 999px;
+  transition: background 0.2s ease;
+}
+.category-scroll:hover::-webkit-scrollbar-thumb {
+  background: rgba(255,255,255,0.25);
+}
+.category-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(255,255,255,0.40);
+}
+/* Hide the track's corners (Firefox & Chromium) */
+.category-scroll::-webkit-scrollbar-corner {
+  background: transparent;
+}
+      `}</style>
+    </div>
+  );
+}
+
+function SidebarBtn({ icon, label, active, onClick }) {
+  return (
+    <button onClick={onClick} className={`flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition ${active ? 'bg-[#272727] text-white font-bold' : 'text-gray-300 hover:bg-[#272727]'}`}>
+      {React.cloneElement(icon, { className: 'w-5 h-5' })}{label}
+    </button>
+  );
+}
+
+// ============ COMMENT THREAD (recursive, unlimited depth) ============
+function CommentThread({
+  comment, depth, replyTo, setReplyTo, replyText, setReplyText,
+  onSubmitReply, requireAuth, busy, user,
+  onLike, onDelete, onEdit, editingComment, setEditingComment
+}) {
+  const c = comment;
+  const [collapsed, setCollapsed] = useState(false);
+  const indent = Math.min(depth, 4) * 16;
+  const isOwner = user && c.userId === user.id;
+  const isAdmin = user && user.role === 'ADMIN';
+  const editing = editingComment && editingComment.id === c.id;
+  const [editText, setEditText] = useState(c.text);
+
+  return (
+    <div className="space-y-2" style={{ marginLeft: indent }}>
+      <div className="flex items-start gap-3">
+        <Avatar name={c.user?.name || c.author} url={c.user?.avatarUrl} size={32} />
+        <div className="flex-1 min-w-0">
+          <p className="text-sm font-semibold text-gray-200">{c.user?.name || c.author}</p>
+          {editing ? (
+            <div className="mt-1 flex gap-2">
+              <input
+                value={editText}
+                onChange={(e) => setEditText(e.target.value)}
+                className="flex-1 bg-transparent border-b border-gray-700 text-sm px-1 py-0.5 outline-none text-gray-100"
+              />
+              <button onClick={() => onEdit(c.id, editText)} className="text-xs bg-red-600 text-white px-2 py-0.5 rounded-full">Save</button>
+              <button onClick={() => setEditingComment(null)} className="text-xs bg-[#272727] text-gray-300 px-2 py-0.5 rounded-full">Cancel</button>
+            </div>
+          ) : (
+            <p className="text-sm text-gray-300 break-words">{c.text}</p>
+          )}
+
+          <div className="flex items-center gap-3 mt-1">
+            <button
+              onClick={() => onLike(c.id)}
+              className={`text-xs flex items-center gap-1 ${c.likedByMe ? 'text-red-400' : 'text-gray-400 hover:text-red-400'}`}
+            >
+              <ThumbsUp className="w-3 h-3" /> {c._count?.likes || 0}
+            </button>
+            <button
+              onClick={() => { if (!requireAuth('reply to comments')) return; setReplyTo(replyTo === c.id ? null : c.id); }}
+              className="text-xs text-gray-400 hover:text-red-400 flex items-center gap-1"
+            >
+              <Reply className="w-3 h-3" /> Reply
+            </button>
+            <button
+  onClick={async () => {
+    const reason = prompt('Why are you reporting this comment?');
+    if (!reason) return;
+    await fetch(`${API}/reports`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...(user ? authHeaders() : {}) },
+      body: JSON.stringify({ targetType: 'COMMENT', targetId: c.id, reason })
+    });
+    alert('Report submitted');
+  }}
+  className="text-xs text-gray-400 hover:text-amber-400 flex items-center gap-1"
+>
+  <Flag className="w-3 h-3" /> Report
+</button>
+            {(isOwner || isAdmin) && !editing && (
+              <>
+                <button
+                  onClick={() => { setEditingComment({ id: c.id }); setEditText(c.text); }}
+                  className="text-xs text-gray-400 hover:text-gray-200 flex items-center gap-1"
+                >
+                  <Pencil className="w-3 h-3" /> Edit
+                </button>
+                <button
+                  onClick={() => onDelete(c.id)}
+                  className="text-xs text-gray-400 hover:text-red-400 flex items-center gap-1"
+                >
+                  <Trash2 className="w-3 h-3" /> Delete
+                </button>
+              </>
+            )}
+            {c.replies?.length > 0 && (
+              <button onClick={() => setCollapsed(v => !v)} className="text-xs text-gray-500 hover:text-gray-300">
+                {collapsed ? `Show ${c.replies.length} repl${c.replies.length > 1 ? 'ies' : 'y'}` : 'Collapse'}
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {replyTo === c.id && (
+        <form onSubmit={(e) => onSubmitReply(e, c.id)} className="ml-11 flex gap-2">
+          <input value={replyText} onChange={(e) => setReplyText(e.target.value)}
+            placeholder={`Reply to ${c.user?.name || c.author}...`}
+            className="flex-1 bg-transparent border-b border-gray-700 text-sm px-2 py-1 outline-none text-gray-100" />
+          <button disabled={busy} className="text-xs bg-white text-black px-3 py-1 rounded-full disabled:opacity-50">Send</button>
+        </form>
+      )}
+
+      {!collapsed && c.replies?.length > 0 && (
+        <div className="border-l-2 border-gray-800 pl-3 space-y-3">
+          {c.replies.map((r) => (
+            <CommentThread
+              key={r.id}
+              comment={r}
+              depth={depth + 1}
+              replyTo={replyTo}
+              setReplyTo={setReplyTo}
+              replyText={replyText}
+              setReplyText={setReplyText}
+              onSubmitReply={onSubmitReply}
+              requireAuth={requireAuth}
+              busy={busy}
+              user={user}
+              onLike={onLike}
+              onDelete={onDelete}
+              onEdit={onEdit}
+              editingComment={editingComment}
+              setEditingComment={setEditingComment}
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function VideoInfoTabs({ selectedVideo, user, triviaAnswer, voteTrivia, newTrivia, setNewTrivia, submitTrivia, newTrack, setNewTrack, addSoundtrack, removeSoundtrack }) {
+  const [tab, setTab] = useState('synopsis'); // synopsis | soundtracks | trivia
+  const [showAddTrack, setShowAddTrack] = useState(false);
+  const [showAddTrivia, setShowAddTrivia] = useState(false);
+
+  return (
+    <div className="bg-[#181818] border border-gray-800 rounded-xl overflow-hidden">
+      {/* Tabs header */}
+      <div className="flex border-b border-gray-800">
+        {[
+          { id: 'synopsis', label: 'Synopsis', icon: <Film className="w-4 h-4" /> },
+          { id: 'soundtracks', label: `Soundtracks${selectedVideo.soundtracks?.length ? ` (${selectedVideo.soundtracks.length})` : ''}`, icon: <Music className="w-4 h-4" /> },
+          { id: 'trivia', label: `Trivia${selectedVideo.trivia?.length ? ` (${selectedVideo.trivia.length})` : ''}`, icon: <HelpCircle className="w-4 h-4" /> },
+        ].map(t => (
+          <button
+            key={t.id}
+            onClick={() => setTab(t.id)}
+            className={`flex-1 flex items-center justify-center gap-1.5 px-2 py-2.5 text-xs font-semibold transition ${
+              tab === t.id ? 'bg-[#272727] text-white border-b-2 border-red-500' : 'text-gray-400 hover:text-gray-200 hover:bg-[#202020]'
+            }`}
+          >
+            {t.icon} {t.label}
+          </button>
+        ))}
+      </div>
+
+      <div className="p-4">
+        {/* SYNOPSIS TAB */}
+        {tab === 'synopsis' && (
+          selectedVideo.synopsis ? (
+            <p className="text-xs text-gray-300 leading-relaxed whitespace-pre-wrap">{selectedVideo.synopsis}</p>
+          ) : (
+            <p className="text-xs text-gray-500 italic">No synopsis provided for this video.</p>
+          )
+        )}
+
+        {/* SOUNDTRACKS TAB */}
+        {tab === 'soundtracks' && (
+          <div className="space-y-3">
+            {(!selectedVideo.soundtracks || selectedVideo.soundtracks.length === 0) ? (
+              <p className="text-xs text-gray-500 italic">No soundtracks added yet.</p>
+            ) : (
+              <div className="space-y-2 max-h-[240px] overflow-y-auto pr-1 custom-scroll category-scroll">
+                {selectedVideo.soundtracks.map((t) => (
+                  <div key={t.id} className="flex gap-2 bg-[#121212] border border-gray-800 rounded-lg p-2">
+                    {t.coverUrl ? (
+                      <img src={t.coverUrl} alt={t.title} className="w-11 h-11 rounded object-cover shrink-0" />
+                    ) : (
+                      <div className="w-11 h-11 rounded bg-purple-900/50 flex items-center justify-center shrink-0">
+                        <Music className="w-4 h-4 text-purple-300" />
+                      </div>
+                    )}
+                    <div className="flex-1 min-w-0">
+                      <p className="text-xs font-semibold text-gray-100 truncate">{t.title}</p>
+                      <p className="text-[11px] text-gray-400 truncate">
+                        {t.artist}{t.album ? ` • ${t.album}` : ''}{t.year ? ` (${t.year})` : ''}
+                      </p>
+                      <div className="flex flex-wrap gap-1 mt-1">
+                        {t.spotifyUrl && (
+                          <a href={t.spotifyUrl} target="_blank" rel="noreferrer" className="text-[10px] px-2 py-0.5 rounded-full bg-green-900/60 text-green-300 hover:bg-green-800/60">Spotify</a>
+                        )}
+                        {t.youtubeUrl && (
+                          <a href={t.youtubeUrl} target="_blank" rel="noreferrer" className="text-[10px] px-2 py-0.5 rounded-full bg-red-900/60 text-red-300 hover:bg-red-800/60">YouTube</a>
+                        )}
+                        {(t.addedById === user?.id || user?.role === 'ADMIN') && (
+                          <button onClick={() => removeSoundtrack(t.id)} className="text-[10px] px-2 py-0.5 rounded-full bg-gray-800 text-gray-300 hover:bg-gray-700">Remove</button>
+                        )}
+                      </div>
+                      {t.audioUrl && (
+                        <audio controls src={t.audioUrl} className="w-full mt-1 h-7" />
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <button
+              onClick={() => setShowAddTrack(v => !v)}
+              className="flex items-center gap-1 text-[11px] text-purple-400 hover:text-purple-300 font-medium"
+            >
+              <Plus className="w-3.5 h-3.5" /> {showAddTrack ? 'Cancel' : 'Add soundtrack'}
+            </button>
+
+            {showAddTrack && (
+              <form onSubmit={(e) => { addSoundtrack(e); setShowAddTrack(false); }} className="space-y-2 pt-2 border-t border-gray-800">
+                <input value={newTrack.title} onChange={(e) => setNewTrack({ ...newTrack, title: e.target.value })} placeholder="Track title *" className="w-full bg-[#121212] border border-gray-700 p-1.5 rounded-md text-xs text-gray-100" />
+                <input value={newTrack.artist} onChange={(e) => setNewTrack({ ...newTrack, artist: e.target.value })} placeholder="Artist *" className="w-full bg-[#121212] border border-gray-700 p-1.5 rounded-md text-xs text-gray-100" />
+                <div className="grid grid-cols-2 gap-1.5">
+                  <input value={newTrack.album} onChange={(e) => setNewTrack({ ...newTrack, album: e.target.value })} placeholder="Album" className="bg-[#121212] border border-gray-700 p-1.5 rounded-md text-xs text-gray-100" />
+                  <input value={newTrack.year} onChange={(e) => setNewTrack({ ...newTrack, year: e.target.value })} placeholder="Year" className="bg-[#121212] border border-gray-700 p-1.5 rounded-md text-xs text-gray-100" />
+                </div>
+                <input value={newTrack.spotifyUrl} onChange={(e) => setNewTrack({ ...newTrack, spotifyUrl: e.target.value })} placeholder="Spotify URL" className="w-full bg-[#121212] border border-gray-700 p-1.5 rounded-md text-xs text-gray-100" />
+                <input value={newTrack.youtubeUrl} onChange={(e) => setNewTrack({ ...newTrack, youtubeUrl: e.target.value })} placeholder="YouTube URL" className="w-full bg-[#121212] border border-gray-700 p-1.5 rounded-md text-xs text-gray-100" />
+                <input value={newTrack.audioUrl} onChange={(e) => setNewTrack({ ...newTrack, audioUrl: e.target.value })} placeholder="Direct audio URL (.mp3)" className="w-full bg-[#121212] border border-gray-700 p-1.5 rounded-md text-xs text-gray-100" />
+                <button type="submit" className="w-full bg-purple-600 hover:bg-purple-700 text-white px-3 py-1.5 rounded-full text-xs font-semibold transition">Save Soundtrack</button>
+              </form>
+            )}
+          </div>
+        )}
+
+        {/* TRIVIA TAB */}
+        {tab === 'trivia' && (
+          <div className="space-y-3">
+            {selectedVideo.trivia.length === 0 ? (
+              <p className="text-xs text-gray-500 italic">No trivia added yet.</p>
+            ) : (
+              <div className="space-y-3 max-h-[260px] overflow-y-auto pr-1 custom-scroll category-scroll">
+                {selectedVideo.trivia.map((t) => {
+                  const opts = t.options;
+                  const chosen = triviaAnswer[t.id];
+                  const isCorrect = chosen === t.answerIndex;
+                  return (
+                    <div key={t.id} className="border-b border-gray-800 pb-3 last:border-0">
+                      <p className="font-medium mb-2 text-xs text-gray-100">{t.question}</p>
+                      <div className="grid grid-cols-1 gap-1.5">
+                        {opts.map((opt, idx) => (
+                          <button
+                            key={idx}
+                            onClick={() => voteTrivia(t.id, idx)}
+                            className={`text-left px-2 py-1.5 rounded-md border text-xs transition ${
+                              chosen === idx
+                                ? idx === t.answerIndex
+                                  ? 'bg-green-900/50 border-green-600 text-green-300'
+                                  : 'bg-red-900/50 border-red-600 text-red-300'
+                                : 'border-gray-700 hover:bg-gray-800 text-gray-200'
+                            }`}
+                          >
+                            {opt}
+                          </button>
+                        ))}
+                      </div>
+                      {chosen !== undefined && (
+                        <p className={`text-[11px] mt-1.5 font-semibold ${isCorrect ? 'text-green-400' : 'text-red-400'}`}>
+                          {isCorrect ? '✅ Correct!' : '❌ Wrong answer'}
+                        </p>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            <button
+              onClick={() => setShowAddTrivia(v => !v)}
+              className="flex items-center gap-1 text-[11px] text-red-400 hover:text-red-300 font-medium"
+            >
+              <Plus className="w-3.5 h-3.5" /> {showAddTrivia ? 'Cancel' : 'Add trivia'}
+            </button>
+
+            {showAddTrivia && (
+              <form onSubmit={(e) => { submitTrivia(e); setShowAddTrivia(false); }} className="space-y-2 pt-2 border-t border-gray-800">
+                <input value={newTrivia.question} onChange={(e) => setNewTrivia({ ...newTrivia, question: e.target.value })} placeholder="Question" className="w-full bg-[#121212] border border-gray-700 p-1.5 rounded-md text-xs text-gray-100" />
+                <div className="grid grid-cols-2 gap-1.5">
+                  {newTrivia.options.map((o, i) => (
+                    <input key={i} value={o} onChange={(e) => { const opts = [...newTrivia.options]; opts[i] = e.target.value; setNewTrivia({ ...newTrivia, options: opts }); }} placeholder={`Option ${i + 1}`} className="bg-[#121212] border border-gray-700 p-1.5 rounded-md text-xs text-gray-100" />
+                  ))}
+                </div>
+                <div className="flex items-center gap-2 text-xs">
+                  <span className="text-gray-400">Correct:</span>
+                  <select value={newTrivia.answerIndex} onChange={(e) => setNewTrivia({ ...newTrivia, answerIndex: Number(e.target.value) })} className="bg-[#121212] border border-gray-700 rounded p-1 text-gray-100">
+                    {[0, 1, 2, 3].map(i => <option key={i} value={i}>{i + 1}</option>)}
+                  </select>
+                  <button type="submit" className="ml-auto bg-red-600 hover:bg-red-700 text-white px-3 py-1 rounded-full text-[11px] transition">Save Trivia</button>
+                </div>
+              </form>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ============ ADMIN PANEL ============
+function AdminPanel() {
+  const [tab, setTab] = useState('videos');
+  return (
+    <div>
+      <div className="flex items-center gap-3 mb-6">
+        <ShieldCheck className="w-6 h-6 text-amber-500" />
+        <h1 className="text-2xl font-bold text-white">Admin Dashboard</h1>
+      </div>
+     <div className="flex gap-2 mb-6 flex-wrap">
+  <button onClick={() => setTab('videos')} className={`flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-medium transition ${tab === 'videos' ? 'bg-white text-black' : 'bg-[#272727] text-gray-300 hover:bg-gray-700'}`}>
+    <Film className="w-4 h-4" /> Video Review
+  </button>
+  <button onClick={() => setTab('users')} className={`flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-medium transition ${tab === 'users' ? 'bg-white text-black' : 'bg-[#272727] text-gray-300 hover:bg-gray-700'}`}>
+    <Users className="w-4 h-4" /> User Management
+  </button>
+  <button onClick={() => setTab('analytics')} className={`flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-medium transition ${tab === 'analytics' ? 'bg-white text-black' : 'bg-[#272727] text-gray-300 hover:bg-gray-700'}`}>
+    <BarChart3 className="w-4 h-4" /> Analytics
+  </button>
+  <button onClick={() => setTab('reports')} className={`flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-medium transition ${tab === 'reports' ? 'bg-white text-black' : 'bg-[#272727] text-gray-300 hover:bg-gray-700'}`}>
+    <Flag className="w-4 h-4" /> Reports
+  </button>
+</div>
+      {tab === 'videos' && <AdminReview />}
+      {tab === 'users' && <AdminUsers />}
+      {tab === 'analytics' && <AdminAnalytics />}
+      {tab === 'reports' && <AdminReports />}
+    </div>
+  );
+}
+
+function AdminReview() {
+  const [status, setStatus] = useState('PENDING');
+  const [data, setData] = useState({ videos: [], counts: [] });
+  const [note, setNote] = useState({});
+  const [loading, setLoading] = useState(true);
+  const [err, setErr] = useState('');
+
+  const load = async (s = status) => {
+    setLoading(true);
+    try {
+      const res = await apiFetch(`/admin/videos?status=${s}`, { headers: authHeaders() });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Failed');
+      setData(json); setErr('');
+    } catch (e) { setErr(e.message); }
+    finally { setLoading(false); }
+  };
+  useEffect(() => { load(status); }, [status]);
+
+  const act = async (id, action) => {
+    try {
+      const res = await apiFetch(`/admin/videos/${id}/${action}`, {
+  method: 'POST', headers: { 'Content-Type': 'application/json', ...authHeaders() },
+  body: JSON.stringify({ note: note[id] || '' })
+});
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error);
+      await load(status);
+    } catch (e) { setErr(e.message); }
+  };
+
+  const pendingCount = data.counts.find(c => c.status === 'PENDING')?._count?._all ?? 0;
+  const approvedCount = data.counts.find(c => c.status === 'APPROVED')?._count?._all ?? 0;
+  const rejectedCount = data.counts.find(c => c.status === 'REJECTED')?._count?._all ?? 0;
+
+  return (
+    <div>
+      <div className="flex gap-2 mb-5">
+        {[['PENDING', `Pending (${pendingCount})`], ['APPROVED', `Approved (${approvedCount})`], ['REJECTED', `Rejected (${rejectedCount})`], ['ALL', 'All']].map(([val, label]) => (
+          <button key={val} onClick={() => setStatus(val)} className={`px-3 py-1.5 rounded-lg text-sm font-medium transition ${status === val ? 'bg-white text-black' : 'bg-[#272727] text-gray-300 hover:bg-gray-700'}`}>{label}</button>
+        ))}
+      </div>
+      {err && <div className="text-red-400 text-sm mb-3">{err}</div>}
+      {loading && <div className="flex items-center gap-2 text-gray-400 text-sm"><Loader2 className="w-4 h-4 animate-spin" /> Loading...</div>}
+      {!loading && data.videos.length === 0 && <p className="text-gray-400">No videos in this queue.</p>}
+      <div className="space-y-4">
+        {data.videos.map((v) => (
+          <div key={v.id} className="bg-[#181818] border border-gray-800 rounded-xl p-4 flex gap-4 animate-fadein">
+            <div className="w-56 h-32 bg-black rounded-lg overflow-hidden shrink-0">
+              <video src={v.videoUrl} poster={v.thumbnailUrl} controls className="w-full h-full object-cover" />
+            </div>
+            <div className="flex-1 min-w-0">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h3 className="font-bold text-white">{v.title}</h3>
+                  <p className="text-xs text-gray-400">by {v.user?.name || 'Unknown'} ({v.user?.email || 'n/a'}) • {v.duration} • {new Date(v.createdAt).toLocaleString()}</p>
+                </div>
+                <span className={`text-xs px-2 py-1 rounded-full font-semibold ${v.status === 'PENDING' ? 'bg-amber-900/60 text-amber-300' : v.status === 'APPROVED' ? 'bg-green-900/60 text-green-300' : 'bg-red-900/60 text-red-300'}`}>{v.status}</span>
+              </div>
+              <p className="text-sm text-gray-300 mt-2 line-clamp-2">{v.description}</p>
+              {v.synopsis && <p className="text-xs text-gray-400 mt-1 line-clamp-3"><span className="text-gray-300 font-semibold">Synopsis: </span>{v.synopsis}</p>}
+              {v.status === 'PENDING' && (
+                <div className="mt-3 flex items-center gap-2">
+                  <input value={note[v.id] || ''} onChange={(e) => setNote({ ...note, [v.id]: e.target.value })} placeholder="Optional note to uploader..." className="flex-1 bg-[#121212] border border-gray-700 p-1.5 rounded text-sm text-gray-100" />
+                  <button onClick={() => act(v.id, 'approve')} className="bg-green-600 hover:bg-green-700 text-white px-3 py-1.5 rounded-full text-sm font-semibold transition"><CheckCircle2 className="w-4 h-4 inline" /> Approve</button>
+                  <button onClick={() => act(v.id, 'reject')} className="bg-red-600 hover:bg-red-700 text-white px-3 py-1.5 rounded-full text-sm font-semibold transition"><XCircle className="w-4 h-4 inline" /> Reject</button>
+                </div>
+              )}
+              {v.moderationNote && v.status !== 'PENDING' && <p className="text-xs text-gray-400 mt-2">Note: <span className="text-gray-300">{v.moderationNote}</span></p>}
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function AdminUsers() {
+  const [users, setUsers] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [err, setErr] = useState('');
+  const [msg, setMsg] = useState('');
+  const [form, setForm] = useState({ name: '', email: '', password: '', role: 'USER' });
+
+  const load = async () => {
+    setLoading(true);
+    try {
+      const res = await apiFetch(`/admin/users`, { headers: authHeaders() });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Failed');
+      setUsers(json.users); setErr('');
+    } catch (e) { setErr(e.message); }
+    finally { setLoading(false); }
+  };
+  useEffect(() => { load(); }, []);
+
+  const createUser = async (e) => {
+    e.preventDefault(); setErr(''); setMsg('');
+    try {
+      const res = await apiFetch(`/admin/users`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...authHeaders() }, body: JSON.stringify(form) });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error);
+      setMsg(`Created ${json.name} (${json.role})`);
+      setForm({ name: '', email: '', password: '', role: 'USER' });
+      await load();
+    } catch (e) { setErr(e.message); }
+  };
+
+  const action = async (id, path, method = 'POST', body = {}) => {
+    setErr(''); setMsg('');
+    try {
+      const res = await apiFetch(`/admin/users/${id}/${path}`, {
+  method, headers: { 'Content-Type': 'application/json', ...authHeaders() },
+  body: method === 'DELETE' ? undefined : JSON.stringify(body)
+});
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error);
+      await load();
+    } catch (e) { setErr(e.message); }
+  };
+
+  return (
+    <div>
+      {err && <div className="text-red-400 text-sm mb-3">{err}</div>}
+      {msg && <div className="text-green-400 text-sm mb-3">{msg}</div>}
+      <div className="bg-[#181818] border border-gray-800 rounded-xl p-4 mb-6">
+        <h3 className="font-bold text-white mb-3 flex items-center gap-2"><UserPlus className="w-4 h-4" /> Create User / Admin</h3>
+        <form onSubmit={createUser} className="grid grid-cols-1 md:grid-cols-5 gap-2">
+          <input required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="Name" className="bg-[#121212] border border-gray-700 p-2 rounded text-sm text-gray-100" />
+          <input required type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} placeholder="Email" className="bg-[#121212] border border-gray-700 p-2 rounded text-sm text-gray-100" />
+          <input required type="password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} placeholder="Password (min 6)" className="bg-[#121212] border border-gray-700 p-2 rounded text-sm text-gray-100" />
+          <select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })} className="bg-[#121212] border border-gray-700 p-2 rounded text-sm text-gray-100">
+            <option value="USER">USER</option><option value="ADMIN">ADMIN</option>
+          </select>
+          <button type="submit" className="bg-red-600 hover:bg-red-700 text-white px-3 py-2 rounded-full text-sm font-semibold transition">Create</button>
+        </form>
+      </div>
+      {loading && <div className="flex items-center gap-2 text-gray-400 text-sm"><Loader2 className="w-4 h-4 animate-spin" /> Loading users...</div>}
+      {!loading && (
+        <div className="space-y-2">
+          {users.map((u) => (
+            <div key={u.id} className="bg-[#181818] border border-gray-800 rounded-xl p-4 flex items-center gap-3 flex-wrap">
+              <Avatar name={u.name} url={u.avatarUrl} size={36} />
+              <div className="flex-1 min-w-[180px]">
+                <p className="text-sm font-semibold text-white">{u.name} {u.isBlocked && <span className="text-red-400 text-xs">(BLOCKED)</span>}</p>
+                <p className="text-xs text-gray-400">{u.email} • {u._count?.videos || 0} videos • {u._count?.comments || 0} comments</p>
+              </div>
+              <select value={u.role} onChange={(e) => action(u.id, 'role', 'POST', { role: e.target.value })} className="bg-[#121212] border border-gray-700 rounded p-1.5 text-xs text-gray-100">
+                <option value="USER">USER</option><option value="ADMIN">ADMIN</option>
+              </select>
+              {u.isBlocked ? (
+                <button onClick={() => action(u.id, 'unblock')} className="flex items-center gap-1 bg-green-600 hover:bg-green-700 text-white px-3 py-1.5 rounded-full text-xs font-semibold transition"><CheckCircle2 className="w-3.5 h-3.5" /> Unblock</button>
+              ) : (
+                <button onClick={() => action(u.id, 'block')} className="flex items-center gap-1 bg-amber-600 hover:bg-amber-700 text-white px-3 py-1.5 rounded-full text-xs font-semibold transition"><Ban className="w-3.5 h-3.5" /> Block</button>
+              )}
+              <button onClick={() => action(u.id, '', 'DELETE')} className="flex items-center gap-1 bg-red-600 hover:bg-red-700 text-white px-3 py-1.5 rounded-full text-xs font-semibold transition"><Trash2 className="w-3.5 h-3.5" /> Delete</button>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+
+function AdminAnalytics() {
+  const [data, setData] = useState(null);
+  const [err, setErr] = useState('');
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const res = await apiFetch(`/admin/analytics`, { headers: authHeaders() });
+        const json = await res.json();
+        if (!res.ok) throw new Error(json.error);
+        setData(json);
+      } catch (e) { setErr(e.message); }
+    })();
+  }, []);
+
+  if (err) return <p className="text-red-400 text-sm">{err}</p>;
+  if (!data) return <div className="flex items-center gap-2 text-gray-400 text-sm"><Loader2 className="w-4 h-4 animate-spin" /> Loading analytics...</div>;
+
+  const t = data.totals;
+
+  return (
+    <div className="space-y-6">
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+        {[
+          ['Users', t.users, 'text-blue-400'],
+          ['Videos', t.videos, 'text-red-400'],
+          ['Views', formatViews(t.views), 'text-amber-400'],
+          ['Likes', formatViews(t.likes), 'text-purple-400'],
+          ['Comments', formatViews(t.comments), 'text-green-400'],
+          ['Soundtracks', t.soundtracks, 'text-pink-400'],
+          ['Pending', t.pending, 'text-amber-500'],
+          ['Reports Open', t.reportsOpen, 'text-red-500'],
+        ].map(([label, val, color]) => (
+          <div key={label} className="bg-[#181818] border border-gray-800 rounded-xl p-4">
+            <p className="text-xs text-gray-400">{label}</p>
+            <p className={`text-2xl font-bold ${color}`}>{val}</p>
+          </div>
+        ))}
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+        <div className="bg-[#181818] border border-gray-800 rounded-xl p-4">
+          <h3 className="font-bold text-white mb-3">Top Viewed Videos</h3>
+          <div className="space-y-2">
+            {data.topViewed.map(v => (
+              <div key={v.id} className="flex gap-3 items-center">
+                <img src={v.thumbnailUrl} className="w-16 h-10 rounded object-cover" />
+                <p className="flex-1 text-xs text-gray-200 truncate">{v.title}</p>
+                <span className="text-xs text-amber-400 font-semibold">{formatViews(v.views)} views</span>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div className="bg-[#181818] border border-gray-800 rounded-xl p-4">
+          <h3 className="font-bold text-white mb-3">Top Uploaders</h3>
+          <div className="space-y-2">
+            {data.topUploaders.map(u => (
+              <div key={u.id} className="flex gap-3 items-center">
+                <div className="w-8 h-8 rounded-full bg-red-600 flex items-center justify-center text-xs font-bold text-white">{u.name[0]}</div>
+                <p className="flex-1 text-xs text-gray-200 truncate">{u.name} <span className="text-gray-500">({u.email})</span></p>
+                <span className="text-xs text-purple-400 font-semibold">{u._count.videos} videos</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function AdminReports() {
+  const [reports, setReports] = useState([]);
+  const [status, setStatus] = useState('OPEN');
+  const [loading, setLoading] = useState(true);
+  const [err, setErr] = useState('');
+
+  const load = async (s = status) => {
+    setLoading(true);
+    try {
+      const res = await apiFetch(`/admin/reports?status=${s}`, { headers: authHeaders() });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error);
+      setReports(json.reports);
+    } catch (e) { setErr(e.message); }
+    finally { setLoading(false); }
+  };
+
+  useEffect(() => { load(status); }, [status]);
+
+  const act = async (id, action) => {
+   await apiFetch(`/admin/reports/${id}/${action}`, { method: 'POST', headers: authHeaders() });
+    load(status);
+  };
+
+  return (
+    <div>
+      <div className="flex gap-2 mb-4">
+        {['OPEN', 'RESOLVED', 'DISMISSED', 'ALL'].map(s => (
+          <button key={s} onClick={() => setStatus(s)} className={`px-3 py-1.5 rounded-lg text-sm font-medium transition ${status === s ? 'bg-white text-black' : 'bg-[#272727] text-gray-300 hover:bg-gray-700'}`}>{s}</button>
+        ))}
+      </div>
+
+      {err && <p className="text-red-400 text-sm mb-3">{err}</p>}
+      {loading && <div className="flex items-center gap-2 text-gray-400 text-sm"><Loader2 className="w-4 h-4 animate-spin" /> Loading reports...</div>}
+      {!loading && reports.length === 0 && <p className="text-gray-400 text-sm">No reports in this queue.</p>}
+
+      <div className="space-y-3">
+        {reports.map(r => (
+          <div key={r.id} className="bg-[#181818] border border-gray-800 rounded-xl p-4">
+            <div className="flex justify-between">
+              <span className="text-xs px-2 py-1 rounded-full bg-amber-900/60 text-amber-300 font-semibold">{r.targetType}</span>
+              <span className="text-xs text-gray-500">{new Date(r.createdAt).toLocaleString()}</span>
+            </div>
+            <p className="text-sm text-gray-200 mt-2">Reason: <span className="text-gray-300">{r.reason}</span></p>
+            {r.reportedBy && <p className="text-xs text-gray-400 mt-1">By: {r.reportedBy.name} ({r.reportedBy.email})</p>}
+            {r.reportedBy && (
+  <div className="flex items-center gap-2 mt-1">
+    <Avatar name={r.reportedBy.name} url={r.reportedBy.avatarUrl} size={20} />
+    <span className="text-xs text-gray-400">By: {r.reportedBy.name} ({r.reportedBy.email})</span>
+  </div>
+)}
+            {r.video && (
+              <div className="mt-2 flex gap-2 items-center">
+                <img src={r.video.thumbnailUrl} className="w-16 h-10 rounded object-cover" />
+                <span className="text-xs text-gray-200">{r.video.title}</span>
+              </div>
+            )}
+            {r.comment && (
+              <div className="mt-2 bg-[#121212] p-2 rounded text-xs text-gray-300 italic">"{r.comment.text}"</div>
+            )}
+
+            {r.status === 'OPEN' && (
+              <div className="flex gap-2 mt-3">
+                <button onClick={() => act(r.id, 'resolve')} className="bg-green-600 hover:bg-green-700 text-white px-3 py-1.5 rounded-full text-xs font-semibold">Resolve</button>
+                <button onClick={() => act(r.id, 'dismiss')} className="bg-[#272727] hover:bg-gray-700 text-gray-200 px-3 py-1.5 rounded-full text-xs font-semibold">Dismiss</button>
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function EditVideoModal({ editingVideo, setEditingVideo, categories, onSave }) {
+  const [form, setForm] = useState(editingVideo);
+  const [saving, setSaving] = useState(false);
+  const [err, setErr] = useState('');
+
+  if (!editingVideo) return null;
+
+  const toggleCat = (id) => {
+    const has = form.categoryIds.includes(id);
+    setForm({
+      ...form,
+      categoryIds: has ? form.categoryIds.filter(x => x !== id) : [...form.categoryIds, id]
+    });
+  };
+
+  const save = async (e) => {
+    e.preventDefault();
+    setSaving(true); setErr('');
+    try {
+      const res = await fetch(`${API}/me/videos/${form.id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
+        body: JSON.stringify(form)
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error);
+      await onSave();
+      setEditingVideo(null);
+    } catch (e) { setErr(e.message); }
+    finally { setSaving(false); }
+  };
+
+  return (
+    <div className="fixed inset-0 z-[95] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+      <form onSubmit={save} className="bg-[#181818] border border-gray-800 rounded-xl p-6 max-w-lg w-full space-y-3 animate-pop">
+        <h2 className="text-lg font-bold text-white flex items-center gap-2">
+          <Pencil className="w-5 h-5 text-red-500" /> Edit Video
+        </h2>
+
+        <input
+          required
+          value={form.title}
+          onChange={(e) => setForm({ ...form, title: e.target.value })}
+          placeholder="Title"
+          className="w-full bg-[#121212] border border-gray-700 p-2 rounded-lg text-sm text-gray-100"
+        />
+        <textarea
+          value={form.description}
+          onChange={(e) => setForm({ ...form, description: e.target.value })}
+          placeholder="Description"
+          rows={2}
+          className="w-full bg-[#121212] border border-gray-700 p-2 rounded-lg text-sm text-gray-100"
+        />
+        <textarea
+          value={form.synopsis}
+          onChange={(e) => setForm({ ...form, synopsis: e.target.value })}
+          placeholder="Synopsis"
+          rows={3}
+          className="w-full bg-[#121212] border border-gray-700 p-2 rounded-lg text-sm text-gray-100"
+        />
+
+        <div>
+          <label className="block text-xs text-gray-400 mb-1">Categories</label>
+          <div className="flex flex-wrap gap-2">
+            {categories.map(c => {
+              const active = form.categoryIds.includes(c.id);
+              return (
+                <button
+                  type="button"
+                  key={c.id}
+                  onClick={() => toggleCat(c.id)}
+                  className={`px-3 py-1 rounded-full text-xs transition ${active ? 'bg-red-600 text-white' : 'bg-[#272727] text-gray-300 hover:bg-gray-700'}`}
+                >
+                  {c.name}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {err && <p className="text-red-400 text-xs">{err}</p>}
+
+        <div className="flex justify-end gap-2 pt-2">
+          <button
+            type="button"
+            onClick={() => setEditingVideo(null)}
+            className="px-4 py-1.5 rounded-full text-sm bg-[#272727] text-gray-200 hover:bg-gray-700 transition"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            disabled={saving}
+            className="px-4 py-1.5 rounded-full text-sm bg-red-600 text-white hover:bg-red-700 disabled:opacity-50 transition"
+          >
+            {saving ? 'Saving...' : 'Save changes'}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}

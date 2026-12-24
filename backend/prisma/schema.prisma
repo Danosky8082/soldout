@@ -1,0 +1,200 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model User {
+  id            String          @id @default(cuid())
+  name          String
+  email         String          @unique
+  passwordHash  String
+  role          String          @default("USER")
+  isBlocked     Boolean         @default(false)
+  avatarUrl     String?         // <-- NEW
+  createdAt     DateTime        @default(now())
+  videos        Video[]
+  comments      Comment[]
+  likes         VideoLike[]
+  triviaVotes   TriviaVote[]
+  reviewed      Video[]         @relation("ReviewedBy")
+  soundtracks   Soundtrack[]
+  history       WatchHistory[]
+  commentLikes  CommentLike[]
+  notifications Notification[]
+  reports       Report[]
+}
+
+model Category {
+  id     String          @id @default(cuid())
+  name   String          @unique
+  slug   String          @unique
+  videos VideoCategory[]
+}
+
+model VideoCategory {
+  videoId    String
+  categoryId String
+  video      Video    @relation(fields: [videoId], references: [id], onDelete: Cascade)
+  category   Category @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+
+  @@id([videoId, categoryId])
+}
+
+model Video {
+  id             String          @id @default(cuid())
+  title          String
+  description    String?
+  synopsis       String?
+  videoUrl       String
+  thumbnailUrl   String
+  duration       String          @default("00:00")
+  views          Int             @default(0)
+  status         String          @default("PENDING")
+  moderationNote String?
+  reviewedById   String?
+  reviewedBy     User?           @relation("ReviewedBy", fields: [reviewedById], references: [id])
+  reviewedAt     DateTime?
+  createdAt      DateTime        @default(now())
+  userId         String?
+  user           User?           @relation(fields: [userId], references: [id])
+  comments       Comment[]
+  trivia         Trivia[]
+  likes          VideoLike[]
+  soundtracks    Soundtrack[]
+  categories     VideoCategory[]
+  history        WatchHistory[]
+
+  @@index([createdAt])
+  @@index([status])
+  @@index([views])
+}
+
+model VideoLike {
+  id        String   @id @default(cuid())
+  userId    String
+  videoId   String
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  video     Video    @relation(fields: [videoId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, videoId])
+}
+
+model Comment {
+  id        String        @id @default(cuid())
+  text      String
+  author    String        @default("Guest User")
+  userId    String?
+  user      User?         @relation(fields: [userId], references: [id])
+  videoId   String
+  video     Video         @relation(fields: [videoId], references: [id], onDelete: Cascade)
+  parentId  String?
+  parent    Comment?      @relation("CommentReplies", fields: [parentId], references: [id], onDelete: Cascade)
+  replies   Comment[]     @relation("CommentReplies")
+  likes     CommentLike[]
+  createdAt DateTime      @default(now())
+  updatedAt DateTime      @default(now()) @updatedAt
+
+  @@index([videoId, parentId])
+}
+
+model CommentLike {
+  id        String   @id @default(cuid())
+  userId    String
+  commentId String
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  comment   Comment  @relation(fields: [commentId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, commentId])
+}
+
+model Trivia {
+  id          String       @id @default(cuid())
+  question    String
+  options     String[]
+  answerIndex Int
+  videoId     String
+  video       Video        @relation(fields: [videoId], references: [id], onDelete: Cascade)
+  votes       TriviaVote[]
+
+  @@index([videoId])
+}
+
+model TriviaVote {
+  id        String   @id @default(cuid())
+  userId    String
+  triviaId  String
+  choice    Int
+  isCorrect Boolean
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  trivia    Trivia   @relation(fields: [triviaId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, triviaId])
+}
+
+model Soundtrack {
+  id         String   @id @default(cuid())
+  title      String
+  artist     String
+  album      String?
+  year       Int?
+  audioUrl   String?
+  coverUrl   String?
+  spotifyUrl String?
+  youtubeUrl String?
+  videoId    String
+  video      Video    @relation(fields: [videoId], references: [id], onDelete: Cascade)
+  addedById  String?
+  addedBy    User?    @relation(fields: [addedById], references: [id])
+  createdAt  DateTime @default(now())
+
+  @@index([videoId])
+  @@index([title])
+  @@index([artist])
+}
+
+model WatchHistory {
+  id          String   @id @default(cuid())
+  userId      String
+  videoId     String
+  progressSec Int      @default(0)
+  updatedAt   DateTime @updatedAt
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  video       Video    @relation(fields: [videoId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, videoId])
+  @@index([userId, updatedAt])
+}
+
+model Notification {
+  id        String   @id @default(cuid())
+  userId    String
+  type      String   // VIDEO_APPROVED | VIDEO_REJECTED | NEW_COMMENT | NEW_REPLY | NEW_LIKE
+  message   String
+  link      String?  // optional URL or video id
+  read      Boolean  @default(false)
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, read])
+}
+
+model Report {
+  id           String   @id @default(cuid())
+  targetType   String   // VIDEO | COMMENT
+  targetId     String
+  reason       String
+  reportedById String?
+  reportedBy   User?    @relation(fields: [reportedById], references: [id])
+  status       String   @default("OPEN") // OPEN | RESOLVED | DISMISSED
+  adminNote    String?
+  createdAt    DateTime @default(now())
+
+  @@index([status])
+  @@index([targetType, targetId])
+}

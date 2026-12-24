@@ -1,0 +1,25 @@
+# Dependencies
+node_modules/
+backend/node_modules/
+frontend/node_modules/
+
+# Env files
+.env
+backend/.env
+frontend/.env
+*.env
+
+# Uploads (videos/images stored here locally — Cloudinary will replace)
+backend/uploads/
+
+# Builds
+frontend/dist/
+backend/dist/
+
+# Logs
+*.log
+npm-debug.log*
+
+# OS
+.DS_Store
+Thumbs.db
