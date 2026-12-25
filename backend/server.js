@@ -72,8 +72,9 @@ const allowedOrigins = (process.env.CORS_ORIGINS || 'http://localhost:5173')
 
 app.use(cors({
   origin: (origin, cb) => {
-    if (!origin) return cb(null, true);
-    if (allowedOrigins.includes(origin)) return cb(null, true);
+    if (!origin) return cb(null, true);                    // curl / server-to-server
+    if (allowedOrigins.includes(origin)) return cb(null, true);  // explicit allowlist
+    if (/\.vercel\.app$/.test(new URL(origin).hostname)) return cb(null, true); // any Vercel preview
     return cb(new Error('Not allowed by CORS'));
   },
   credentials: true
