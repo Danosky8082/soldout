@@ -112,6 +112,30 @@ const storage = multer.diskStorage({
 });
 const upload = multer({ storage });
 
+let cloudinaryReady = false;
+let cloudinary = null;
+try {
+  if (process.env.CLOUDINARY_CLOUD_NAME && process.env.CLOUDINARY_API_KEY && process.env.CLOUDINARY_API_SECRET) {
+    cloudinary = require('./cloudinary').cloudinary;
+    cloudinaryReady = true;
+    console.log('✅ Cloudinary configured');
+  } else {
+    console.log('⚠️ Cloudinary env vars missing — using local uploads/');
+  }
+} catch (e) {
+  console.log('⚠️ Cloudinary module missing — using local uploads/');
+}
+
+async function pushToCloudinary(localPath, resourceType) {
+  if (!cloudinaryReady) throw new Error('Cloudinary not configured');
+  const result = await cloudinary.uploader.upload(localPath, {
+    resource_type: resourceType, // 'video' | 'image'
+    folder: resourceType === 'video' ? 'soldout/videos' : 'soldout/images'
+  });
+  try { fs.unlinkSync(localPath); } catch {}
+  return result.secure_url;
+}
+
 // ---------- AUTH ----------
 app.post('/api/auth/register', authLimiter, validate(registerSchema), async (req, res) => {
   try {
@@ -420,6 +444,25 @@ app.post(
       if (problem) return res.status(400).json({ error: problem });
 
       const baseUrl = `${req.protocol}://${req.get('host')}`;
+
+      // Push video to Cloudinary (fallback to local /uploads/)
+      let videoUrl;
+      try {
+        videoUrl = await pushToCloudinary(videoFile.path, 'video');
+      } catch {
+        videoUrl = `${baseUrl}/uploads/${videoFile.filename}`;
+      }
+
+      // Push thumbnail to Cloudinary (fallback to local /uploads/ or placeholder)
+      let thumbnailUrl = 'https://via.placeholder.com/640x360?text=Soldout.com';
+      if (thumbFile) {
+        try {
+          thumbnailUrl = await pushToCloudinary(thumbFile.path, 'image');
+        } catch {
+          thumbnailUrl = `${baseUrl}/uploads/${thumbFile.filename}`;
+        }
+      }
+
       let catIds = [];
       if (categoryIds) {
         try { catIds = JSON.parse(categoryIds); } catch { catIds = String(categoryIds).split(',').filter(Boolean); }
@@ -435,10 +478,8 @@ app.post(
           status: 'PENDING',
           moderationNote: 'Awaiting admin review',
           userId: req.user.id,
-          videoUrl: `${baseUrl}/uploads/${videoFile.filename}`,
-          thumbnailUrl: thumbFile
-            ? `${baseUrl}/uploads/${thumbFile.filename}`
-            : 'https://via.placeholder.com/640x360?text=Soldout.com',
+          videoUrl,
+          thumbnailUrl,
           categories: catIds.length ? { create: catIds.map(cid => ({ categoryId: cid })) } : undefined
         },
         include: { categories: { include: { category: true } } }
@@ -462,7 +503,7 @@ app.post('/api/videos/:id/like', authRequired, async (req, res) => {
       return res.json({ liked: false });
     }
     await prisma.videoLike.create({ data: { userId: req.user.id, videoId: req.params.id } });
-        const video = await prisma.video.findUnique({ where: { id: req.params.id }, select: { userId: true, title: true } });
+    const video = await prisma.video.findUnique({ where: { id: req.params.id }, select: { userId: true, title: true } });
     if (video?.userId && video.userId !== req.user.id) {
       await notify(video.userId, 'NEW_LIKE', `${req.user.name} liked your video "${video.title}"`, req.params.id);
     }
@@ -1013,8 +1054,13 @@ app.post('/api/me/avatar', authRequired, upload.single('avatar'), async (req, re
   try {
     const file = req.file;
     if (!file) return res.status(400).json({ error: 'Avatar file required' });
-    const baseUrl = `${req.protocol}://${req.get('host')}`;
-    const avatarUrl = `${baseUrl}/uploads/${file.filename}`;
+    let avatarUrl;
+try {
+  avatarUrl = await pushToCloudinary(file.path, 'image');
+} catch {
+  const baseUrl = `${req.protocol}://${req.get('host')}`;
+  avatarUrl = `${baseUrl}/uploads/${file.filename}`;
+}
     const user = await prisma.user.update({
       where: { id: req.user.id },
       data: { avatarUrl },
