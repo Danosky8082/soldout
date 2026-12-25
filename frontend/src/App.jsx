@@ -992,6 +992,38 @@ const sortedComments = (list) => {
 </div>
 </header>
 
+{mobileNavOpen && (
+  <div
+    className="fixed inset-0 z-[80] bg-black/60 md:hidden"
+    onClick={() => setMobileNavOpen(false)}
+  >
+    <div
+      className="absolute left-0 top-0 h-full w-64 bg-[#181818] border-r border-gray-800 p-4 space-y-1"
+      onClick={(e) => e.stopPropagation()}
+    >
+      <div className="flex items-center justify-between mb-4">
+        <SoldoutLogo />
+        <button
+          onClick={() => setMobileNavOpen(false)}
+          className="text-gray-400 text-xl"
+        >
+          ✕
+        </button>
+      </div>
+
+      <SidebarBtn icon={<Home />} label="Home" active={page === 'home'} onClick={() => { goTo('home'); setMobileNavOpen(false); }} />
+      <SidebarBtn icon={<Upload />} label="Upload" active={page === 'upload'} onClick={() => { goTo('upload'); setMobileNavOpen(false); }} />
+      <SidebarBtn icon={<Clapperboard />} label="My Videos" active={page === 'my-videos'} onClick={() => { goTo('my-videos'); fetchMyVideos(); setMobileNavOpen(false); }} />
+      {user?.role === 'ADMIN' && (
+        <SidebarBtn icon={<ShieldCheck />} label="Admin" active={page === 'admin'} onClick={() => { goTo('admin'); setMobileNavOpen(false); }} />
+      )}
+      {user && (
+        <SidebarBtn icon={<Pencil />} label="Profile" active={page === 'profile'} onClick={() => { goTo('profile'); setMobileNavOpen(false); }} />
+      )}
+    </div>
+  </div>
+)}
+
 
       {error && (
         <div className="bg-red-900/40 border-b border-red-700 text-red-200 text-sm px-4 py-2 flex justify-between animate-fadein">
