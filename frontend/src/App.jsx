@@ -134,11 +134,12 @@ function buildCommentTree(flat) {
 }
 
 const SoldoutLogo = () => (
-  <div className="flex items-center gap-2 cursor-pointer">
-    <img src="/logo.svg" alt="Soldout" className="w-9 h-9" />
-    <span className="text-xl font-extrabold tracking-tight text-white">
-      Soldout<span className="text-red-500">.com</span>
-    </span>
+  <div className="flex items-center gap-3 cursor-pointer select-none">
+    <img
+      src="/logo.png"
+      alt="Soldout.com"
+      className="h-11 sm:h-12 w-auto object-contain drop-shadow-md"
+    />
   </div>
 );
 
@@ -882,8 +883,9 @@ const sortedComments = (list) => {
   onClick={() => setMobileNavOpen(true)}
   className="w-6 h-6 cursor-pointer text-gray-300 md:hidden"
 />
-          <div onClick={() => goTo('home')}><SoldoutLogo /></div>
-        </div>
+          <div onClick={() => goTo('home')} className="shrink-0">
+    <SoldoutLogo />
+  </div>
         <div className="hidden md:flex items-center w-1/3">
   <input
     value={searchQuery}
