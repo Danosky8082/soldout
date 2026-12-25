@@ -2124,7 +2124,6 @@ function AdminReview() {
               </div>
               <p className="text-sm text-gray-300 mt-2 line-clamp-2">{v.description}</p>
               {v.synopsis && <p className="text-xs text-gray-400 mt-1 line-clamp-3"><span className="text-gray-300 font-semibold">Synopsis: </span>{v.synopsis}</p>}
-              {v.status === 'PENDING' && (
                 {v.status === 'PENDING' && (
   <div className="mt-3 flex flex-col sm:flex-row sm:items-center gap-2">
     <input
