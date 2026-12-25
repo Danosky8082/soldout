@@ -448,21 +448,23 @@ app.post(
 
       // Push video to Cloudinary (fallback to local /uploads/)
       let videoUrl;
-      try {
-        videoUrl = await pushToCloudinary(videoFile.path, 'video');
-      } catch {
-        videoUrl = `${baseUrl}/uploads/${videoFile.filename}`;
-      }
+try {
+  videoUrl = await pushToCloudinary(videoFile.path, 'video');
+} catch (err) {
+  console.error('CLOUDINARY VIDEO UPLOAD FAILED:', err.message);
+  return res.status(500).json({ error: 'Cloud video upload failed: ' + err.message });
+}
 
       // Push thumbnail to Cloudinary (fallback to local /uploads/ or placeholder)
       let thumbnailUrl = 'https://via.placeholder.com/640x360?text=Soldout.com';
-      if (thumbFile) {
-        try {
-          thumbnailUrl = await pushToCloudinary(thumbFile.path, 'image');
-        } catch {
-          thumbnailUrl = `${baseUrl}/uploads/${thumbFile.filename}`;
-        }
-      }
+if (thumbFile) {
+  try {
+    thumbnailUrl = await pushToCloudinary(thumbFile.path, 'image');
+  } catch (err) {
+    console.error('CLOUDINARY THUMB UPLOAD FAILED:', err.message);
+    return res.status(500).json({ error: 'Cloud thumbnail upload failed: ' + err.message });
+  }
+}
 
       let catIds = [];
       if (categoryIds) {
@@ -1051,17 +1053,20 @@ app.get('/api/admin/analytics', adminRequired, async (req, res) => {
 
 // ---------- PROFILE / AVATAR ----------
 // Upload or replace avatar (multipart: field name "avatar")
+// ---------- PROFILE / AVATAR ----------
 app.post('/api/me/avatar', authRequired, upload.single('avatar'), async (req, res) => {
   try {
     const file = req.file;
     if (!file) return res.status(400).json({ error: 'Avatar file required' });
+
     let avatarUrl;
-try {
-  avatarUrl = await pushToCloudinary(file.path, 'image');
-} catch {
-  const baseUrl = `${req.protocol}://${req.get('host')}`;
-  avatarUrl = `${baseUrl}/uploads/${file.filename}`;
-}
+    try {
+      avatarUrl = await pushToCloudinary(file.path, 'image');
+    } catch (err) {
+      console.error('CLOUDINARY AVATAR UPLOAD FAILED:', err.message);
+      return res.status(500).json({ error: 'Cloud avatar upload failed: ' + err.message });
+    }
+
     const user = await prisma.user.update({
       where: { id: req.user.id },
       data: { avatarUrl },
@@ -1093,14 +1098,23 @@ app.post('/api/admin/users/:id/avatar', adminRequired, upload.single('avatar'), 
   try {
     const file = req.file;
     if (!file) return res.status(400).json({ error: 'Avatar file required' });
-    const baseUrl = `${req.protocol}://${req.get('host')}`;
+
+    let avatarUrl;
+    try {
+      avatarUrl = await pushToCloudinary(file.path, 'image');
+    } catch (err) {
+      console.error('CLOUDINARY ADMIN AVATAR UPLOAD FAILED:', err.message);
+      return res.status(500).json({ error: 'Cloud avatar upload failed: ' + err.message });
+    }
+
     const user = await prisma.user.update({
       where: { id: req.params.id },
-      data: { avatarUrl: `${baseUrl}/uploads/${file.filename}` },
+      data: { avatarUrl },
       select: { id: true, name: true, email: true, role: true, avatarUrl: true }
     });
     res.json(user);
   } catch (err) {
+    console.error('ADMIN avatar upload failed:', err);
     res.status(500).json({ error: err.message });
   }
 });
