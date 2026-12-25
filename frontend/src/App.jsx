@@ -216,7 +216,7 @@ function VideoCard({ video, onOpen, compact = false }) {
       onMouseLeave={handleLeave}
       className="cursor-pointer group animate-cardin"
     >
-      <div className={`relative rounded-xl overflow-hidden aspect-video bg-black w-full ${compact ? '' : 'max-w-[260px]'}`}>
+      <div className={`relative rounded-xl overflow-hidden aspect-video bg-black w-full ${compact ? '' : 'max-w-full sm:max-w-[260px]'}`}>
         {!imgLoaded && (
           <div className="absolute inset-0 bg-gradient-to-r from-gray-900 via-gray-800 to-gray-900 animate-shimmer" />
         )}
@@ -256,7 +256,7 @@ function VideoCard({ video, onOpen, compact = false }) {
 
       {!compact && (
         <>
-          <h3 className="font-semibold mt-2 line-clamp-2 text-sm text-gray-100 max-w-[260px]">{video.title}</h3>
+          <h3 className="font-semibold mt-2 line-clamp-2 text-sm text-gray-100 max-w-full sm:max-w-[260px]">{video.title}</h3>
           <p className="text-xs text-gray-400">
   {formatViews(video.views)} views • {video._count?.likes || 0} likes • {video._count?.comments || 0} comments
 </p>
@@ -338,6 +338,7 @@ const [viewedIds, setViewedIds] = useState(() => new Set());
   const [blockingLoading, setBlockingLoading] = useState(0);
   const [commentBusy, setCommentBusy] = useState(false);
   const [pageKey, setPageKey] = useState(0);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
   const beginBar = () => setBarLoading(c => c + 1);
   const endBar = () => setBarLoading(c => Math.max(0, c - 1));
@@ -872,7 +873,10 @@ const sortedComments = (list) => {
 
       <header className="sticky top-0 z-50 bg-[#181818] border-b border-gray-800 px-4 py-2.5 flex items-center justify-between">
         <div className="flex items-center gap-4">
-          <Menu className="w-6 h-6 cursor-pointer text-gray-300" />
+          <Menu
+  onClick={() => setMobileNavOpen(true)}
+  className="w-6 h-6 cursor-pointer text-gray-300 md:hidden"
+/>
           <div onClick={() => goTo('home')}><SoldoutLogo /></div>
         </div>
         <div className="hidden md:flex items-center w-1/3">
@@ -910,7 +914,7 @@ const sortedComments = (list) => {
     </button>
 
     {notifOpen && (
-      <div className="absolute right-0 mt-2 w-80 bg-[#181818] border border-gray-800 rounded-xl shadow-xl z-50 max-h-[400px] overflow-hidden">
+      <div className="absolute right-0 mt-2 w-[calc(100vw-2rem)] sm:w-80 max-w-[360px] bg-[#181818] border border-gray-800 rounded-xl shadow-xl z-50 max-h-[400px] overflow-hidden">
         <div className="flex items-center justify-between px-3 py-2 border-b border-gray-800">
           <span className="text-sm font-bold text-white">Notifications</span>
           <button onClick={markAllRead} className="text-xs text-red-400 hover:text-red-300">Mark all read</button>
@@ -973,6 +977,38 @@ const sortedComments = (list) => {
           )}
         </div>
       </header>
+
+      {mobileNavOpen && (
+  <div
+    className="fixed inset-0 z-[80] bg-black/60 md:hidden"
+    onClick={() => setMobileNavOpen(false)}
+  >
+    <div
+      className="absolute left-0 top-0 h-full w-64 bg-[#181818] border-r border-gray-800 p-4 space-y-1"
+      onClick={(e) => e.stopPropagation()}
+    >
+      <div className="flex items-center justify-between mb-4">
+        <SoldoutLogo />
+        <button
+          onClick={() => setMobileNavOpen(false)}
+          className="text-gray-400 text-xl"
+        >
+          ✕
+        </button>
+      </div>
+
+      <SidebarBtn icon={<Home />} label="Home" active={page === 'home'} onClick={() => { goTo('home'); setMobileNavOpen(false); }} />
+      <SidebarBtn icon={<Upload />} label="Upload" active={page === 'upload'} onClick={() => { goTo('upload'); setMobileNavOpen(false); }} />
+      <SidebarBtn icon={<Clapperboard />} label="My Videos" active={page === 'my-videos'} onClick={() => { goTo('my-videos'); fetchMyVideos(); setMobileNavOpen(false); }} />
+      {user?.role === 'ADMIN' && (
+        <SidebarBtn icon={<ShieldCheck />} label="Admin" active={page === 'admin'} onClick={() => { goTo('admin'); setMobileNavOpen(false); }} />
+      )}
+      {user && (
+        <SidebarBtn icon={<Pencil />} label="Profile" active={page === 'profile'} onClick={() => { goTo('profile'); setMobileNavOpen(false); }} />
+      )}
+    </div>
+  </div>
+)}
 
       {error && (
         <div className="bg-red-900/40 border-b border-red-700 text-red-200 text-sm px-4 py-2 flex justify-between animate-fadein">
@@ -1111,12 +1147,12 @@ const sortedComments = (list) => {
   onPause={(e) => saveProgress(selectedVideo.id, e.target.currentTime)}
 />
                   </div>
-                  <div className="flex items-center justify-between">
-                    <h1 className="text-xl font-bold text-white">{selectedVideo.title}</h1>
-                    <button onClick={toggleLike} className={`flex items-center gap-1 px-3 py-1.5 rounded-full text-sm transition ${selectedVideo.likedByMe ? 'bg-red-600 text-white' : 'bg-[#272727] text-gray-200 hover:bg-gray-700'}`}>
-                      <ThumbsUp className="w-4 h-4" /> {selectedVideo._count?.likes || 0}
-                    </button>
-                  </div>
+                  <div className="flex items-start justify-between gap-3">
+  <h1 className="text-lg sm:text-xl font-bold text-white break-words">{selectedVideo.title}</h1>
+  <button onClick={toggleLike} className={`flex items-center gap-1 px-3 py-1.5 rounded-full text-sm transition shrink-0 ${selectedVideo.likedByMe ? 'bg-red-600 text-white' : 'bg-[#272727] text-gray-200 hover:bg-gray-700'}`}>
+    <ThumbsUp className="w-4 h-4" /> {selectedVideo._count?.likes || 0}
+  </button>
+</div>
                   <div className="flex items-center gap-3">
   <button
     onClick={async () => {
@@ -1792,7 +1828,7 @@ function VideoInfoTabs({ selectedVideo, user, triviaAnswer, voteTrivia, newTrivi
       <div className="flex border-b border-gray-800">
         {[
           { id: 'synopsis', label: 'Synopsis', icon: <Film className="w-4 h-4" /> },
-          { id: 'soundtracks', label: `Soundtracks${selectedVideo.soundtracks?.length ? ` (${selectedVideo.soundtracks.length})` : ''}`, icon: <Music className="w-4 h-4" /> },
+         { id: 'soundtracks', label: `Audio${selectedVideo.soundtracks?.length ? ` (${selectedVideo.soundtracks.length})` : ''}`, icon: <Music className="w-4 h-4" /> },
           { id: 'trivia', label: `Trivia${selectedVideo.trivia?.length ? ` (${selectedVideo.trivia.length})` : ''}`, icon: <HelpCircle className="w-4 h-4" /> },
         ].map(t => (
           <button
