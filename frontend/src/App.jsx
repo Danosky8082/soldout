@@ -871,7 +871,7 @@ const sortedComments = (list) => {
   </div>
 )}
 
-      <header className="sticky top-0 z-50 bg-[#181818] border-b border-gray-800 px-4 py-2.5 flex items-center justify-between">
+      <header className="sticky top-0 z-50 bg-[#181818] border-b border-gray-800 px-2 sm:px-4 py-2.5 flex items-center justify-between gap-2">
         <div className="flex items-center gap-4">
           <Menu
   onClick={() => setMobileNavOpen(true)}
@@ -895,120 +895,103 @@ const sortedComments = (list) => {
   </button>
 </div>
         <div className="flex items-center gap-2">
-            {user && (
-  <div className="relative">
-    <button
-      onClick={() => {
-        setNotifOpen(o => !o);
-        if (!notifOpen) fetchNotifications();
-      }}
-      className="relative p-2 rounded-full bg-[#272727] hover:bg-gray-700 text-gray-200 transition"
-      title="Notifications"
-    >
-      <Bell className="w-4 h-4" />
-      {unreadCount > 0 && (
-        <span className="absolute -top-1 -right-1 bg-red-600 text-white text-[10px] font-bold rounded-full px-1.5 py-0.5 min-w-[16px] text-center">
-          {unreadCount > 9 ? '9+' : unreadCount}
-        </span>
-      )}
-    </button>
+  {user && (
+    <div className="relative">
+      <button
+        onClick={() => {
+          setNotifOpen(o => !o);
+          if (!notifOpen) fetchNotifications();
+        }}
+        className="relative p-2 rounded-full bg-[#272727] hover:bg-gray-700 text-gray-200 transition"
+        title="Notifications"
+      >
+        <Bell className="w-4 h-4" />
+        {unreadCount > 0 && (
+          <span className="absolute -top-1 -right-1 bg-red-600 text-white text-[10px] font-bold rounded-full px-1.5 py-0.5 min-w-[16px] text-center">
+            {unreadCount > 9 ? '9+' : unreadCount}
+          </span>
+        )}
+      </button>
 
-    {notifOpen && (
-      <div className="absolute right-0 mt-2 w-[calc(100vw-2rem)] sm:w-80 max-w-[360px] bg-[#181818] border border-gray-800 rounded-xl shadow-xl z-50 max-h-[400px] overflow-hidden">
-        <div className="flex items-center justify-between px-3 py-2 border-b border-gray-800">
-          <span className="text-sm font-bold text-white">Notifications</span>
-          <button onClick={markAllRead} className="text-xs text-red-400 hover:text-red-300">Mark all read</button>
+      {notifOpen && (
+        <div className="absolute right-0 mt-2 w-[calc(100vw-2rem)] sm:w-80 max-w-[360px] bg-[#181818] border border-gray-800 rounded-xl shadow-xl z-50 max-h-[400px] overflow-hidden">
+          <div className="flex items-center justify-between px-3 py-2 border-b border-gray-800">
+            <span className="text-sm font-bold text-white">Notifications</span>
+            <button onClick={markAllRead} className="text-xs text-red-400 hover:text-red-300">Mark all read</button>
+          </div>
+          <div className="max-h-[340px] overflow-y-auto custom-scroll category-scroll">
+            {notifications.length === 0 ? (
+              <p className="text-xs text-gray-400 p-3">No notifications yet.</p>
+            ) : notifications.map(n => (
+              <div
+                key={n.id}
+                onClick={async () => {
+                  if (!n.read) {
+                    await fetch(`${API}/me/notifications/${n.id}/read`, { method: 'POST', headers: authHeaders() });
+                    setNotifications(prev => prev.map(x => x.id === n.id ? { ...x, read: true } : x));
+                    setUnreadCount(c => Math.max(0, c - 1));
+                  }
+                  if (n.link) { fetchSingleVideo(n.link); setNotifOpen(false); }
+                }}
+                className={`px-3 py-2 border-b border-gray-800 cursor-pointer hover:bg-[#272727] ${n.read ? 'opacity-70' : ''}`}
+              >
+                <p className="text-xs text-gray-200">{n.message}</p>
+                <p className="text-[10px] text-gray-500 mt-0.5">{new Date(n.createdAt).toLocaleString()}</p>
+              </div>
+            ))}
+          </div>
         </div>
-        <div className="max-h-[340px] overflow-y-auto custom-scroll category-scroll">
-          {notifications.length === 0 ? (
-            <p className="text-xs text-gray-400 p-3">No notifications yet.</p>
-          ) : notifications.map(n => (
-            <div
-              key={n.id}
-              onClick={async () => {
-                if (!n.read) {
-                  await fetch(`${API}/me/notifications/${n.id}/read`, { method: 'POST', headers: authHeaders() });
-                  setNotifications(prev => prev.map(x => x.id === n.id ? { ...x, read: true } : x));
-                  setUnreadCount(c => Math.max(0, c - 1));
-                }
-                if (n.link) { fetchSingleVideo(n.link); setNotifOpen(false); }
-              }}
-              className={`px-3 py-2 border-b border-gray-800 cursor-pointer hover:bg-[#272727] ${n.read ? 'opacity-70' : ''}`}
-            >
-              <p className="text-xs text-gray-200">{n.message}</p>
-              <p className="text-[10px] text-gray-500 mt-0.5">{new Date(n.createdAt).toLocaleString()}</p>
-            </div>
-          ))}
-        </div>
-      </div>
-    )}
-  </div>
-)}
-          {user?.role === 'ADMIN' && (
-            <button onClick={() => goTo('admin')} className="flex items-center gap-1 bg-amber-600 hover:bg-amber-700 text-white px-3 py-2 rounded-full text-sm font-medium transition">
-              <ShieldCheck className="w-4 h-4" /> Admin
-            </button>
-          )}
-          <button onClick={() => goTo('upload')} className="flex items-center gap-2 bg-red-600 hover:bg-red-700 text-white px-4 py-2 rounded-full font-medium text-sm transition">
-            <Upload className="w-4 h-4" /> Upload
-          </button>
-          {user ? (
-  <div className="flex items-center gap-2">
-    <button
-      onClick={() => goTo('profile')}
-      className="flex items-center gap-2 bg-[#272727] hover:bg-gray-700 text-gray-200 px-2 py-1.5 rounded-full text-sm transition"
-      title="My Profile"
-    >
-      <Avatar name={user.name} url={user.avatarUrl} size={24} />
-      <span className="hidden md:inline">{user.name}</span>
-    </button>
-    <button
-      onClick={logout}
-      className="p-2 rounded-full bg-[#272727] hover:bg-gray-700 text-gray-200 transition"
-      title="Logout"
-    >
-      <LogOut className="w-4 h-4" />
-    </button>
-  </div>
-) : (
-            <button onClick={() => goTo('auth')} className="flex items-center gap-1 bg-white text-black px-3 py-2 rounded-full text-sm font-semibold transition hover:bg-gray-200">
-              <LogIn className="w-4 h-4" /> Sign in
-            </button>
-          )}
-        </div>
-      </header>
-
-      {mobileNavOpen && (
-  <div
-    className="fixed inset-0 z-[80] bg-black/60 md:hidden"
-    onClick={() => setMobileNavOpen(false)}
-  >
-    <div
-      className="absolute left-0 top-0 h-full w-64 bg-[#181818] border-r border-gray-800 p-4 space-y-1"
-      onClick={(e) => e.stopPropagation()}
-    >
-      <div className="flex items-center justify-between mb-4">
-        <SoldoutLogo />
-        <button
-          onClick={() => setMobileNavOpen(false)}
-          className="text-gray-400 text-xl"
-        >
-          ✕
-        </button>
-      </div>
-
-      <SidebarBtn icon={<Home />} label="Home" active={page === 'home'} onClick={() => { goTo('home'); setMobileNavOpen(false); }} />
-      <SidebarBtn icon={<Upload />} label="Upload" active={page === 'upload'} onClick={() => { goTo('upload'); setMobileNavOpen(false); }} />
-      <SidebarBtn icon={<Clapperboard />} label="My Videos" active={page === 'my-videos'} onClick={() => { goTo('my-videos'); fetchMyVideos(); setMobileNavOpen(false); }} />
-      {user?.role === 'ADMIN' && (
-        <SidebarBtn icon={<ShieldCheck />} label="Admin" active={page === 'admin'} onClick={() => { goTo('admin'); setMobileNavOpen(false); }} />
-      )}
-      {user && (
-        <SidebarBtn icon={<Pencil />} label="Profile" active={page === 'profile'} onClick={() => { goTo('profile'); setMobileNavOpen(false); }} />
       )}
     </div>
-  </div>
-)}
+  )}
+
+  {user?.role === 'ADMIN' && (
+    <button
+      onClick={() => goTo('admin')}
+      className="hidden sm:flex items-center gap-1 bg-amber-600 hover:bg-amber-700 text-white px-3 py-2 rounded-full text-sm font-medium transition"
+    >
+      <ShieldCheck className="w-4 h-4" /> Admin
+    </button>
+  )}
+
+  <button
+    onClick={() => goTo('upload')}
+    className="flex items-center gap-1 sm:gap-2 bg-red-600 hover:bg-red-700 text-white px-2 sm:px-4 py-2 rounded-full font-medium text-xs sm:text-sm transition"
+  >
+    <Upload className="w-4 h-4" />
+    <span className="hidden sm:inline">Upload</span>
+  </button>
+
+  {user ? (
+    <div className="flex items-center gap-1">
+      <button
+        onClick={() => goTo('profile')}
+        className="flex items-center gap-2 bg-[#272727] hover:bg-gray-700 text-gray-200 p-1 sm:px-2 sm:py-1.5 rounded-full text-sm transition"
+        title="My Profile"
+      >
+        <Avatar name={user.name} url={user.avatarUrl} size={28} />
+        <span className="hidden md:inline">{user.name}</span>
+      </button>
+      <button
+        onClick={logout}
+        className="p-2 rounded-full bg-[#272727] hover:bg-gray-700 text-gray-200 transition"
+        title="Logout"
+      >
+        <LogOut className="w-4 h-4" />
+      </button>
+    </div>
+  ) : (
+    <button
+      onClick={() => goTo('auth')}
+      className="flex items-center gap-1 bg-white text-black px-2 sm:px-3 py-2 rounded-full text-xs sm:text-sm font-semibold transition hover:bg-gray-200"
+    >
+      <LogIn className="w-4 h-4" />
+      <span className="hidden sm:inline">Sign in</span>
+    </button>
+  )}
+</div>
+</header>
+
 
       {error && (
         <div className="bg-red-900/40 border-b border-red-700 text-red-200 text-sm px-4 py-2 flex justify-between animate-fadein">
@@ -1039,7 +1022,7 @@ const sortedComments = (list) => {
           )}
         </aside>
 
-        <main className="flex-1 p-4 md:p-6 max-w-[1400px] mx-auto">
+        <main className="flex-1 min-w-0 p-3 sm:p-4 md:p-6 max-w-[1400px] mx-auto w-full overflow-x-hidden">
           <FadeIn keyId={pageKey}>
             {page === 'home' && (
               <>
@@ -1074,9 +1057,9 @@ const sortedComments = (list) => {
     </select>
   )}
 
-  <div className="ml-auto flex items-center gap-2">
-    <select
-      value={sortBy}
+  <div className="ml-auto flex items-center gap-2 shrink-0">
+  <select
+    value={sortBy}
       onChange={(e) => { setSortBy(e.target.value); fetchVideosFiltered(activeCategory, e.target.value); }}
       className="bg-[#181818] border border-gray-700 rounded-lg px-2 py-1.5 text-xs text-gray-300"
     >
@@ -1125,8 +1108,8 @@ const sortedComments = (list) => {
             )}
 
             {page === 'watch' && selectedVideo && (
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-                <div className="lg:col-span-2 space-y-6">
+  <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 sm:gap-6 min-w-0">
+    <div className="lg:col-span-2 space-y-4 sm:space-y-6 min-w-0">
                   <div className="rounded-xl overflow-hidden bg-black aspect-video">
                     <video
   src={selectedVideo.videoUrl}
@@ -1241,7 +1224,7 @@ const sortedComments = (list) => {
                   </div>
                 </div>
 
-                <div className="space-y-4">
+                <div className="space-y-4 min-w-0">
   {/* Up Next — hover-to-play thumbnails */}
   <div>
   <h3 className="font-bold text-white mb-2">Up Next on Soldout</h3>
@@ -1355,8 +1338,8 @@ const sortedComments = (list) => {
     {user && !myVideosLoading && myVideos.length > 0 && (
       <div className="space-y-4">
         {myVideos.map(v => (
-          <div key={v.id} className="bg-[#181818] border border-gray-800 rounded-xl p-4 flex gap-4">
-            <div className="w-48 h-28 bg-black rounded-lg overflow-hidden shrink-0 relative">
+          <div key={v.id} className="bg-[#181818] border border-gray-800 rounded-xl p-4 flex flex-col sm:flex-row gap-4">
+  <div className="w-full sm:w-48 h-40 sm:h-28 bg-black rounded-lg overflow-hidden shrink-0 relative">
               <img src={v.thumbnailUrl} alt={v.title} className="w-full h-full object-cover" />
               <span className={`absolute top-1.5 left-1.5 text-[10px] px-1.5 py-0.5 rounded font-semibold ${
                 v.status === 'PENDING' ? 'bg-amber-600 text-white' :
@@ -1578,13 +1561,15 @@ const sortedComments = (list) => {
       <p className="text-gray-400">Please sign in.</p>
     ) : (
       <>
-        <div className="flex items-center gap-4 mb-5">
-          <Avatar name={user.name} url={user.avatarUrl} size={72} />
-          <div>
-            <p className="text-lg font-bold text-white">{user.name}</p>
-            <p className="text-xs text-gray-400">{user.email} • {user.role}</p>
-          </div>
-        </div>
+        <div className="flex items-center gap-3 sm:gap-4 mb-5 min-w-0">
+  <div className="shrink-0">
+    <Avatar name={user.name} url={user.avatarUrl} size={72} />
+  </div>
+  <div className="min-w-0">
+    <p className="text-base sm:text-lg font-bold text-white truncate">{user.name}</p>
+    <p className="text-xs text-gray-400 truncate">{user.email} • {user.role}</p>
+  </div>
+</div>
 
         <form onSubmit={uploadAvatar} className="space-y-3">
           <div>
@@ -1680,6 +1665,8 @@ const sortedComments = (list) => {
 .category-scroll::-webkit-scrollbar-corner {
   background: transparent;
 }
+
+img, video { max-width: 100%; height: auto; }
       `}</style>
     </div>
   );
@@ -1701,7 +1688,7 @@ function CommentThread({
 }) {
   const c = comment;
   const [collapsed, setCollapsed] = useState(false);
-  const indent = Math.min(depth, 4) * 16;
+  const indent = Math.min(depth, 4) * (typeof window !== 'undefined' && window.innerWidth < 640 ? 8 : 16);
   const isOwner = user && c.userId === user.id;
   const isAdmin = user && user.role === 'ADMIN';
   const editing = editingComment && editingComment.id === c.id;
@@ -1781,7 +1768,7 @@ function CommentThread({
       </div>
 
       {replyTo === c.id && (
-        <form onSubmit={(e) => onSubmitReply(e, c.id)} className="ml-11 flex gap-2">
+        <form onSubmit={(e) => onSubmitReply(e, c.id)} className="ml-6 sm:ml-11 flex gap-2">
           <input value={replyText} onChange={(e) => setReplyText(e.target.value)}
             placeholder={`Reply to ${c.user?.name || c.author}...`}
             className="flex-1 bg-transparent border-b border-gray-700 text-sm px-2 py-1 outline-none text-gray-100" />
