@@ -135,9 +135,7 @@ function buildCommentTree(flat) {
 
 const SoldoutLogo = () => (
   <div className="flex items-center gap-2 cursor-pointer">
-    <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-red-600 to-amber-500 flex items-center justify-center shadow-md">
-      <span className="text-white font-black text-lg tracking-tighter">S</span>
-    </div>
+    <img src="/logo.svg" alt="Soldout" className="w-9 h-9" />
     <span className="text-xl font-extrabold tracking-tight text-white">
       Soldout<span className="text-red-500">.com</span>
     </span>
@@ -516,6 +514,25 @@ const removeAvatar = async () => {
   .catch(() => {});
   }
 }, []);
+
+  const saveProgress = async (videoId, progressSec, durationSec = 0) => {
+  if (!user) return null;
+  try {
+    const res = await fetch(`${API}/history/${videoId}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...authHeaders() },
+      body: JSON.stringify({
+        progressSec: Math.floor(progressSec),
+        durationSec: Math.floor(durationSec)
+      })
+    });
+    const json = await res.json();
+    if (json?.removed) {
+      setContinueWatching(prev => prev.filter(x => x.id !== videoId));
+    }
+    return json;
+  } catch { return null; }
+};
 
   const submitAuth = async (e) => {
   e.preventDefault(); setError(''); beginBlocking();
@@ -1153,13 +1170,18 @@ const sortedComments = (list) => {
     }
   }}
   onTimeUpdate={(e) => {
-    const t = e.target.currentTime;
-    // throttle saves every 5 seconds
-    if (Math.floor(t) % 5 === 0 && t > 0) {
-      saveProgress(selectedVideo.id, t);
-    }
-  }}
-  onPause={(e) => saveProgress(selectedVideo.id, e.target.currentTime)}
+  const t = e.target.currentTime;
+  const d = e.target.duration || 0;
+  if (Math.floor(t) % 5 === 0 && t > 0) {
+    saveProgress(selectedVideo.id, t, d);
+  }
+}}
+onPause={(e) => saveProgress(selectedVideo.id, e.target.currentTime, e.target.duration || 0)}
+onEnded={(e) => {
+  saveProgress(selectedVideo.id, e.target.duration || 0, e.target.duration || 0);
+  // remove from local continueWatching state immediately
+  setContinueWatching(prev => prev.filter(x => x.id !== selectedVideo.id));
+}}
 />
                   </div>
                   <div className="flex items-start justify-between gap-3">
@@ -2088,11 +2110,11 @@ function AdminReview() {
       {!loading && data.videos.length === 0 && <p className="text-gray-400">No videos in this queue.</p>}
       <div className="space-y-4">
         {data.videos.map((v) => (
-          <div key={v.id} className="bg-[#181818] border border-gray-800 rounded-xl p-4 flex gap-4 animate-fadein">
-            <div className="w-56 h-32 bg-black rounded-lg overflow-hidden shrink-0">
-              <video src={v.videoUrl} poster={v.thumbnailUrl} controls className="w-full h-full object-cover" />
-            </div>
-            <div className="flex-1 min-w-0">
+          <div key={v.id} className="bg-[#181818] border border-gray-800 rounded-xl p-4 flex flex-col sm:flex-row gap-4 animate-fadein">
+  <div className="w-full sm:w-56 h-40 sm:h-32 bg-black rounded-lg overflow-hidden shrink-0">
+    <video src={v.videoUrl} poster={v.thumbnailUrl} controls className="w-full h-full object-cover" />
+  </div>
+  <div className="flex-1 min-w-0">
               <div className="flex items-start justify-between gap-3">
                 <div>
                   <h3 className="font-bold text-white">{v.title}</h3>
@@ -2103,11 +2125,30 @@ function AdminReview() {
               <p className="text-sm text-gray-300 mt-2 line-clamp-2">{v.description}</p>
               {v.synopsis && <p className="text-xs text-gray-400 mt-1 line-clamp-3"><span className="text-gray-300 font-semibold">Synopsis: </span>{v.synopsis}</p>}
               {v.status === 'PENDING' && (
-                <div className="mt-3 flex items-center gap-2">
-                  <input value={note[v.id] || ''} onChange={(e) => setNote({ ...note, [v.id]: e.target.value })} placeholder="Optional note to uploader..." className="flex-1 bg-[#121212] border border-gray-700 p-1.5 rounded text-sm text-gray-100" />
-                  <button onClick={() => act(v.id, 'approve')} className="bg-green-600 hover:bg-green-700 text-white px-3 py-1.5 rounded-full text-sm font-semibold transition"><CheckCircle2 className="w-4 h-4 inline" /> Approve</button>
-                  <button onClick={() => act(v.id, 'reject')} className="bg-red-600 hover:bg-red-700 text-white px-3 py-1.5 rounded-full text-sm font-semibold transition"><XCircle className="w-4 h-4 inline" /> Reject</button>
-                </div>
+                {v.status === 'PENDING' && (
+  <div className="mt-3 flex flex-col sm:flex-row sm:items-center gap-2">
+    <input
+      value={note[v.id] || ''}
+      onChange={(e) => setNote({ ...note, [v.id]: e.target.value })}
+      placeholder="Optional note to uploader..."
+      className="flex-1 bg-[#121212] border border-gray-700 p-1.5 rounded text-sm text-gray-100"
+    />
+    <div className="flex gap-2 sm:contents">
+      <button
+        onClick={() => act(v.id, 'approve')}
+        className="flex-1 sm:flex-none bg-green-600 hover:bg-green-700 text-white px-3 py-2 sm:py-1.5 rounded-full text-sm font-semibold transition flex items-center justify-center gap-1"
+      >
+        <CheckCircle2 className="w-4 h-4" /> Approve
+      </button>
+      <button
+        onClick={() => act(v.id, 'reject')}
+        className="flex-1 sm:flex-none bg-red-600 hover:bg-red-700 text-white px-3 py-2 sm:py-1.5 rounded-full text-sm font-semibold transition flex items-center justify-center gap-1"
+      >
+        <XCircle className="w-4 h-4" /> Reject
+      </button>
+    </div>
+  </div>
+)}
               )}
               {v.moderationNote && v.status !== 'PENDING' && <p className="text-xs text-gray-400 mt-2">Note: <span className="text-gray-300">{v.moderationNote}</span></p>}
             </div>

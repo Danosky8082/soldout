@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="420" viewBox="0 0 1200 420" role="img" aria-labelledby="title desc">
+  <title id="title">soldout.com logo</title>
+  <desc id="desc">A modern dimensional blue-violet S-shaped play mark beside the soldout.com wordmark.</desc>
+  <defs>
+    <linearGradient id="front" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#A8C7FF"/>
+      <stop offset=".48" stop-color="#7289DA"/>
+      <stop offset="1" stop-color="#5865B8"/>
+    </linearGradient>
+    <linearGradient id="side" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#46539F"/>
+      <stop offset="1" stop-color="#252E66"/>
+    </linearGradient>
+    <linearGradient id="shine" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity=".75"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <filter id="shadow" x="-30%" y="-30%" width="170%" height="180%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="12" result="blur"/>
+      <feOffset dy="15" dx="5" result="offset"/>
+      <feColorMatrix in="offset" type="matrix"
+        values="0 0 0 0 0.04  0 0 0 0 0.07  0 0 0 0 0.22  0 0 0 .48 0" result="shadow"/>
+      <feMerge><feMergeNode in="shadow"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+
+  <!-- Transparent background; the mark and wordmark work on light or dark surfaces. -->
+  <g transform="translate(70 48)" filter="url(#shadow)">
+    <!-- Dimensional extrusion -->
+    <path d="M190 35 279 84 279 248 190 300 72 232 72 174 158 223 207 195 207 168 108 111 108 62Z"
+          fill="url(#side)" transform="translate(15 18)"/>
+    <!-- Main S-shaped ribbon -->
+    <path d="M190 20 279 70 279 133 193 84 143 113 143 140 242 197 242 256 151 308 38 243 38 180 126 231 175 203 175 180 76 123 76 65Z"
+          fill="url(#front)" stroke="#D8E5FF" stroke-opacity=".5" stroke-width="3" stroke-linejoin="round"/>
+    <!-- Faceted upper highlight -->
+    <path d="M190 20 279 70 279 103 193 54 76 122 76 65Z" fill="url(#shine)" opacity=".42"/>
+    <!-- Play triangle -->
+    <path d="M164 132 164 188 211 160Z" fill="#F7FAFF" opacity=".96"/>
+    <path d="M164 132 211 160 164 160Z" fill="#DCE8FF" opacity=".8"/>
+    <!-- Small specular edge -->
+    <path d="M88 72 190 14 269 59" fill="none" stroke="#FFFFFF" stroke-opacity=".65" stroke-width="5" stroke-linecap="round"/>
+  </g>
+
+  <g font-family="Inter, Montserrat, Arial, sans-serif" font-weight="800" letter-spacing="-3">
+    <text x="405" y="240" font-size="112" fill="#17213F">soldout</text>
+    <text x="858" y="240" font-size="112" fill="#7289DA">.com</text>
+  </g>
+  <path d="M412 276 H1010" stroke="#7289DA" stroke-width="7" stroke-linecap="round" opacity=".22"/>
+</svg>

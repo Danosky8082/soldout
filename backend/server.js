@@ -802,8 +802,19 @@ app.delete('/api/admin/users/:id', adminRequired, async (req, res) => {
 // Save / update progress
 app.post('/api/history/:videoId', authRequired, async (req, res) => {
   try {
-    const { progressSec } = req.body;
+    const { progressSec, durationSec } = req.body;
     const sec = Math.max(0, Math.floor(Number(progressSec) || 0));
+    const total = Math.max(0, Math.floor(Number(durationSec) || 0));
+
+    // If user finished (>= 95% of duration), remove from history
+    if (total > 0 && sec >= total * 0.95) {
+      await prisma.watchHistory.deleteMany({
+        where: { userId: req.user.id, videoId: req.params.videoId }
+      });
+      return res.json({ removed: true });
+    }
+
+    // If user restarted from near the beginning, reset progress
     const entry = await prisma.watchHistory.upsert({
       where: { userId_videoId: { userId: req.user.id, videoId: req.params.videoId } },
       update: { progressSec: sec },
