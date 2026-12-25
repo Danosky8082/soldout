@@ -403,18 +403,6 @@ const fetchContinueWatching = async () => {
     setContinueWatching(Array.isArray(data) ? data : []);
   } catch { setContinueWatching([]); }
 };
-
-const saveProgress = async (videoId, progressSec) => {
-  if (!user) return;
-  try {
-    await fetch(`${API}/history/${videoId}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...authHeaders() },
-      body: JSON.stringify({ progressSec: Math.floor(progressSec) })
-    });
-  } catch {}
-};
-
 const fetchNotifications = async () => {
   if (!user) { setNotifications([]); setUnreadCount(0); return; }
   try {
@@ -2085,9 +2073,10 @@ function AdminReview() {
   const act = async (id, action) => {
     try {
       const res = await apiFetch(`/admin/videos/${id}/${action}`, {
-  method: 'POST', headers: { 'Content-Type': 'application/json', ...authHeaders() },
-  body: JSON.stringify({ note: note[id] || '' })
-});
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
+        body: JSON.stringify({ note: note[id] || '' })
+      });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error);
       await load(status);
@@ -2100,56 +2089,81 @@ function AdminReview() {
 
   return (
     <div>
-      <div className="flex gap-2 mb-5">
+      <div className="flex gap-2 mb-5 flex-wrap">
         {[['PENDING', `Pending (${pendingCount})`], ['APPROVED', `Approved (${approvedCount})`], ['REJECTED', `Rejected (${rejectedCount})`], ['ALL', 'All']].map(([val, label]) => (
-          <button key={val} onClick={() => setStatus(val)} className={`px-3 py-1.5 rounded-lg text-sm font-medium transition ${status === val ? 'bg-white text-black' : 'bg-[#272727] text-gray-300 hover:bg-gray-700'}`}>{label}</button>
+          <button
+            key={val}
+            onClick={() => setStatus(val)}
+            className={`px-3 py-1.5 rounded-lg text-sm font-medium transition ${status === val ? 'bg-white text-black' : 'bg-[#272727] text-gray-300 hover:bg-gray-700'}`}
+          >
+            {label}
+          </button>
         ))}
       </div>
+
       {err && <div className="text-red-400 text-sm mb-3">{err}</div>}
       {loading && <div className="flex items-center gap-2 text-gray-400 text-sm"><Loader2 className="w-4 h-4 animate-spin" /> Loading...</div>}
       {!loading && data.videos.length === 0 && <p className="text-gray-400">No videos in this queue.</p>}
+
       <div className="space-y-4">
         {data.videos.map((v) => (
           <div key={v.id} className="bg-[#181818] border border-gray-800 rounded-xl p-4 flex flex-col sm:flex-row gap-4 animate-fadein">
-  <div className="w-full sm:w-56 h-40 sm:h-32 bg-black rounded-lg overflow-hidden shrink-0">
-    <video src={v.videoUrl} poster={v.thumbnailUrl} controls className="w-full h-full object-cover" />
-  </div>
-  <div className="flex-1 min-w-0">
+            <div className="w-full sm:w-56 h-40 sm:h-32 bg-black rounded-lg overflow-hidden shrink-0">
+              <video src={v.videoUrl} poster={v.thumbnailUrl} controls className="w-full h-full object-cover" />
+            </div>
+
+            <div className="flex-1 min-w-0">
               <div className="flex items-start justify-between gap-3">
-                <div>
-                  <h3 className="font-bold text-white">{v.title}</h3>
-                  <p className="text-xs text-gray-400">by {v.user?.name || 'Unknown'} ({v.user?.email || 'n/a'}) • {v.duration} • {new Date(v.createdAt).toLocaleString()}</p>
+                <div className="min-w-0">
+                  <h3 className="font-bold text-white break-words">{v.title}</h3>
+                  <p className="text-xs text-gray-400 break-words">
+                    by {v.user?.name || 'Unknown'} ({v.user?.email || 'n/a'}) • {v.duration} • {new Date(v.createdAt).toLocaleString()}
+                  </p>
                 </div>
-                <span className={`text-xs px-2 py-1 rounded-full font-semibold ${v.status === 'PENDING' ? 'bg-amber-900/60 text-amber-300' : v.status === 'APPROVED' ? 'bg-green-900/60 text-green-300' : 'bg-red-900/60 text-red-300'}`}>{v.status}</span>
+                <span className={`text-xs px-2 py-1 rounded-full font-semibold shrink-0 ${
+                  v.status === 'PENDING' ? 'bg-amber-900/60 text-amber-300' :
+                  v.status === 'APPROVED' ? 'bg-green-900/60 text-green-300' :
+                  'bg-red-900/60 text-red-300'
+                }`}>{v.status}</span>
               </div>
+
               <p className="text-sm text-gray-300 mt-2 line-clamp-2">{v.description}</p>
-              {v.synopsis && <p className="text-xs text-gray-400 mt-1 line-clamp-3"><span className="text-gray-300 font-semibold">Synopsis: </span>{v.synopsis}</p>}
-                {v.status === 'PENDING' && (
-  <div className="mt-3 flex flex-col sm:flex-row sm:items-center gap-2">
-    <input
-      value={note[v.id] || ''}
-      onChange={(e) => setNote({ ...note, [v.id]: e.target.value })}
-      placeholder="Optional note to uploader..."
-      className="flex-1 bg-[#121212] border border-gray-700 p-1.5 rounded text-sm text-gray-100"
-    />
-    <div className="flex gap-2 sm:contents">
-      <button
-        onClick={() => act(v.id, 'approve')}
-        className="flex-1 sm:flex-none bg-green-600 hover:bg-green-700 text-white px-3 py-2 sm:py-1.5 rounded-full text-sm font-semibold transition flex items-center justify-center gap-1"
-      >
-        <CheckCircle2 className="w-4 h-4" /> Approve
-      </button>
-      <button
-        onClick={() => act(v.id, 'reject')}
-        className="flex-1 sm:flex-none bg-red-600 hover:bg-red-700 text-white px-3 py-2 sm:py-1.5 rounded-full text-sm font-semibold transition flex items-center justify-center gap-1"
-      >
-        <XCircle className="w-4 h-4" /> Reject
-      </button>
-    </div>
-  </div>
-)}
+              {v.synopsis && (
+                <p className="text-xs text-gray-400 mt-1 line-clamp-3">
+                  <span className="text-gray-300 font-semibold">Synopsis: </span>{v.synopsis}
+                </p>
               )}
-              {v.moderationNote && v.status !== 'PENDING' && <p className="text-xs text-gray-400 mt-2">Note: <span className="text-gray-300">{v.moderationNote}</span></p>}
+
+              {v.status === 'PENDING' && (
+                <div className="mt-3 flex flex-col sm:flex-row sm:items-center gap-2">
+                  <input
+                    value={note[v.id] || ''}
+                    onChange={(e) => setNote({ ...note, [v.id]: e.target.value })}
+                    placeholder="Optional note to uploader..."
+                    className="flex-1 bg-[#121212] border border-gray-700 p-1.5 rounded text-sm text-gray-100"
+                  />
+                  <div className="flex gap-2 sm:contents">
+                    <button
+                      onClick={() => act(v.id, 'approve')}
+                      className="flex-1 sm:flex-none bg-green-600 hover:bg-green-700 text-white px-3 py-2 sm:py-1.5 rounded-full text-sm font-semibold transition flex items-center justify-center gap-1"
+                    >
+                      <CheckCircle2 className="w-4 h-4" /> Approve
+                    </button>
+                    <button
+                      onClick={() => act(v.id, 'reject')}
+                      className="flex-1 sm:flex-none bg-red-600 hover:bg-red-700 text-white px-3 py-2 sm:py-1.5 rounded-full text-sm font-semibold transition flex items-center justify-center gap-1"
+                    >
+                      <XCircle className="w-4 h-4" /> Reject
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {v.moderationNote && v.status !== 'PENDING' && (
+                <p className="text-xs text-gray-400 mt-2">
+                  Note: <span className="text-gray-300">{v.moderationNote}</span>
+                </p>
+              )}
             </div>
           </div>
         ))}
