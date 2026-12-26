@@ -346,6 +346,13 @@ const [viewedIds, setViewedIds] = useState(() => new Set());
 
   const goTo = (p) => { setPage(p); setPageKey(k => k + 1); };
 
+  const [verifyToken, setVerifyToken] = useState(null);
+const [resetToken, setResetToken] = useState(null);
+const [newPassword, setNewPassword] = useState('');
+const [changePw, setChangePw] = useState({ current: '', next: '' });
+const [changePwBusy, setChangePwBusy] = useState(false);
+const [forgotEmail, setForgotEmail] = useState('');
+
   const fetchVideos = async () => {
     beginBar();
     try {
@@ -540,6 +547,99 @@ const removeAvatar = async () => {
       .catch(() => {});
     goTo('home');
     setAuthForm({ name: '', email: '', password: '' });
+  } catch (e) { setError(e.message); }
+  finally { endBlocking(); }
+};
+
+const params = new URLSearchParams(window.location.search);
+if (params.get('token')) {
+  if (window.location.pathname.includes('verify-email')) {
+    setVerifyToken(params.get('token'));
+    goTo('verify-email');
+  } else if (window.location.pathname.includes('reset-password')) {
+    setResetToken(params.get('token'));
+    goTo('reset-password');
+  }
+}
+
+const verifyEmailNow = async () => {
+  beginBlocking();
+  try {
+    const res = await fetch(`${API}/auth/verify-email`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: verifyToken })
+    });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.error);
+    setInfo('Email verified!');
+    if (user) setUser({ ...user, emailVerified: true });
+    goTo('home');
+  } catch (e) { setError(e.message); }
+  finally { endBlocking(); }
+};
+
+const sendForgot = async (e) => {
+  e.preventDefault();
+  beginBlocking();
+  try {
+    const res = await fetch(`${API}/auth/forgot-password`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: forgotEmail })
+    });
+    if (!res.ok) throw new Error('Failed');
+    setInfo('If that email exists, a reset link has been sent.');
+    setForgotEmail('');
+  } catch (e) { setError(e.message); }
+  finally { endBlocking(); }
+};
+
+const resetPasswordNow = async (e) => {
+  e.preventDefault();
+  beginBlocking();
+  try {
+    const res = await fetch(`${API}/auth/reset-password`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: resetToken, password: newPassword })
+    });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.error);
+    setInfo('Password reset! You can now log in.');
+    setNewPassword('');
+    goTo('auth');
+  } catch (e) { setError(e.message); }
+  finally { endBlocking(); }
+};
+
+const changePasswordNow = async (e) => {
+  e.preventDefault();
+  setChangePwBusy(true);
+  try {
+    const res = await apiFetch(`/me/change-password`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...authHeaders() },
+      body: JSON.stringify({ currentPassword: changePw.current, newPassword: changePw.next })
+    });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.error);
+    setInfo('Password updated!');
+    setChangePw({ current: '', next: '' });
+  } catch (e) { setError(e.message); }
+  finally { setChangePwBusy(false); }
+};
+
+const resendVerify = async () => {
+  beginBlocking();
+  try {
+    const res = await apiFetch(`/auth/resend-verification`, {
+      method: 'POST',
+      headers: authHeaders()
+    });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.error);
+    setInfo('Verification email sent!');
   } catch (e) { setError(e.message); }
   finally { endBlocking(); }
 };
@@ -1041,6 +1141,17 @@ const sortedComments = (list) => {
           <span>{info}</span><button onClick={() => setInfo('')} className="underline">dismiss</button>
         </div>
       )}
+      {user && !user.emailVerified && (
+  <div className="bg-amber-900/40 border-b border-amber-700 text-amber-200 text-sm px-4 py-2 flex justify-between items-center">
+    <span>Please verify your email to unlock all features.</span>
+    <button
+      onClick={resendVerify}
+      className="bg-amber-600 hover:bg-amber-700 text-white text-xs px-3 py-1 rounded-full ml-2"
+    >
+      Resend email
+    </button>
+  </div>
+)}
 
       <div className="flex">
         <aside className="w-56 hidden md:flex flex-col gap-1 p-3 sticky top-14 h-[calc(100vh-56px)] bg-[#181818] border-r border-gray-800">
@@ -1579,6 +1690,15 @@ onEnded={(e) => {
             {page === 'auth' && (
               <div className="max-w-md mx-auto bg-[#181818] border border-gray-800 p-6 rounded-xl mt-10 animate-fadein">
                 <h1 className="text-2xl font-bold mb-4 text-white">{authMode === 'login' ? 'Sign in to Soldout.com' : 'Create your Soldout account'}</h1>
+                {authMode === 'login' && (
+  <button
+    type="button"
+    onClick={() => goTo('forgot-password')}
+    className="text-xs text-red-400 hover:text-red-300 underline"
+  >
+    Forgot password?
+  </button>
+)}
                 <form onSubmit={submitAuth} className="space-y-3">
                   {authMode === 'register' && (
                     <input required value={authForm.name} onChange={(e) => setAuthForm({ ...authForm, name: e.target.value })} placeholder="Full name" className="w-full bg-[#121212] border border-gray-700 p-2 rounded-lg text-gray-100" />
@@ -1608,6 +1728,34 @@ onEnded={(e) => {
   <div className="shrink-0">
     <Avatar name={user.name} url={user.avatarUrl} size={72} />
   </div>
+  <div className="mt-6 border-t border-gray-800 pt-5">
+  <h2 className="text-base font-bold text-white mb-3">Change Password</h2>
+  <form onSubmit={changePasswordNow} className="space-y-3">
+    <input
+      required
+      type="password"
+      value={changePw.current}
+      onChange={(e) => setChangePw({ ...changePw, current: e.target.value })}
+      placeholder="Current password"
+      className="w-full bg-[#121212] border border-gray-700 p-2 rounded-lg text-gray-100"
+    />
+    <input
+      required
+      type="password"
+      value={changePw.next}
+      onChange={(e) => setChangePw({ ...changePw, next: e.target.value })}
+      placeholder="New password (min 6)"
+      className="w-full bg-[#121212] border border-gray-700 p-2 rounded-lg text-gray-100"
+    />
+    <button
+      type="submit"
+      disabled={changePwBusy}
+      className="w-full bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white py-2 rounded-full font-semibold transition"
+    >
+      {changePwBusy ? 'Updating...' : 'Update password'}
+    </button>
+  </form>
+</div>
   <div className="min-w-0">
     <p className="text-base sm:text-lg font-bold text-white truncate">{user.name}</p>
     <p className="text-xs text-gray-400 truncate">{user.email} • {user.role}</p>
@@ -1646,6 +1794,69 @@ onEnded={(e) => {
     )}
   </div>
 )}
+
+            {page === 'verify-email' && (
+  <div className="max-w-md mx-auto bg-[#181818] border border-gray-800 rounded-xl p-6 mt-10 animate-fadein text-center">
+    <h1 className="text-xl font-bold text-white mb-3">Verify your email</h1>
+    <p className="text-sm text-gray-400 mb-5">Click below to confirm your email address.</p>
+    <button
+      onClick={verifyEmailNow}
+      className="w-full bg-red-600 hover:bg-red-700 text-white py-2.5 rounded-full font-semibold transition"
+    >
+      Verify Now
+    </button>
+  </div>
+)}
+
+{page === 'forgot-password' && (
+  <div className="max-w-md mx-auto bg-[#181818] border border-gray-800 rounded-xl p-6 mt-10 animate-fadein">
+    <h1 className="text-xl font-bold text-white mb-3">Forgot password</h1>
+    <p className="text-sm text-gray-400 mb-4">Enter your email — we'll send a reset link.</p>
+    <form onSubmit={sendForgot} className="space-y-3">
+      <input
+        required
+        type="email"
+        value={forgotEmail}
+        onChange={(e) => setForgotEmail(e.target.value)}
+        placeholder="Your email"
+        className="w-full bg-[#121212] border border-gray-700 p-2 rounded-lg text-gray-100"
+      />
+      <button
+        type="submit"
+        className="w-full bg-red-600 hover:bg-red-700 text-white py-2.5 rounded-full font-semibold transition"
+      >
+        Send reset link
+      </button>
+    </form>
+    <p className="text-sm text-gray-400 mt-4 text-center">
+      <button onClick={() => goTo('auth')} className="text-red-400 underline">Back to sign in</button>
+    </p>
+  </div>
+)}
+
+{page === 'reset-password' && (
+  <div className="max-w-md mx-auto bg-[#181818] border border-gray-800 rounded-xl p-6 mt-10 animate-fadein">
+    <h1 className="text-xl font-bold text-white mb-3">Reset password</h1>
+    <form onSubmit={resetPasswordNow} className="space-y-3">
+      <input
+        required
+        type="password"
+        value={newPassword}
+        onChange={(e) => setNewPassword(e.target.value)}
+        placeholder="New password (min 6)"
+        className="w-full bg-[#121212] border border-gray-700 p-2 rounded-lg text-gray-100"
+      />
+      <button
+        type="submit"
+        className="w-full bg-red-600 hover:bg-red-700 text-white py-2.5 rounded-full font-semibold transition"
+      >
+        Set new password
+      </button>
+    </form>
+  </div>
+)}
+
+
 
             {page === 'admin' && (
               user?.role === 'ADMIN' ? <AdminPanel /> : <p className="text-red-400">Admin access required.</p>

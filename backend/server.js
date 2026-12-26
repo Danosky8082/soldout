@@ -20,6 +20,9 @@ const {
 
 const { moderateUpload } = require('./moderation');
 
+const crypto = require('crypto');
+const { sendVerificationEmail, sendPasswordResetEmail } = require('./email');
+
 const adapter = new PrismaPg({ connectionString: process.env.DATABASE_URL });
 const prisma = new PrismaClient({ adapter });
 
@@ -151,6 +154,19 @@ app.post('/api/auth/register', authLimiter, validate(registerSchema), async (req
     const passwordHash = await bcrypt.hash(password, 10);
     const user = await prisma.user.create({ data: { name, email, passwordHash, role } });
 
+    // Create verification token (valid 24h)
+const verifyToken = crypto.randomBytes(32).toString('hex');
+await prisma.verificationToken.create({
+  data: {
+    userId: user.id,
+    token: verifyToken,
+    expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000)
+  }
+});
+sendVerificationEmail(email, name, verifyToken).catch(err =>
+  console.error('SEND VERIFY EMAIL failed:', err.message)
+);
+
     const token = signToken(user);
     const refreshToken = signRefreshToken(user);
     res.cookie('refreshToken', refreshToken, {
@@ -163,7 +179,7 @@ app.post('/api/auth/register', authLimiter, validate(registerSchema), async (req
     res.status(201).json({
       token,
       refreshToken,
-      user: { id: user.id, name: user.name, email: user.email, role: user.role, avatarUrl: user.avatarUrl }
+        user: { id: user.id, name: user.name, email: user.email, role: user.role, avatarUrl: user.avatarUrl, emailVerified: user.emailVerified }
     });
   } catch (err) {
     console.error('REGISTER failed:', err);
@@ -191,7 +207,8 @@ app.post('/api/auth/login', authLimiter, validate(loginSchema), async (req, res)
     res.json({
       token,
       refreshToken,
-      user: { id: user.id, name: user.name, email: user.email, role: user.role, avatarUrl: user.avatarUrl }
+        user: { id: user.id, name: user.name, email: user.email, role: user.role, avatarUrl: user.avatarUrl, emailVerified: user.emailVerified }
+      
     });
   } catch (err) {
     console.error('LOGIN failed:', err);
@@ -221,7 +238,7 @@ app.post('/api/auth/refresh', async (req, res) => {
     res.json({
       token,
       refreshToken,
-      user: { id: user.id, name: user.name, email: user.email, role: user.role, avatarUrl: user.avatarUrl }
+        user: { id: user.id, name: user.name, email: user.email, role: user.role, avatarUrl: user.avatarUrl, emailVerified: user.emailVerified }
     });
   } catch (err) {
     res.status(401).json({ error: 'Invalid or expired refresh token' });
@@ -235,9 +252,9 @@ app.post('/api/auth/logout', (req, res) => {
 
 app.get('/api/auth/me', authRequired, async (req, res) => {
   const user = await prisma.user.findUnique({
-    where: { id: req.user.id },
-    select: { id: true, name: true, email: true, role: true, isBlocked: true, avatarUrl: true }
-  });
+  where: { id: req.user.id },
+  select: { id: true, name: true, email: true, role: true, isBlocked: true, avatarUrl: true, emailVerified: true }
+});
   res.json({ user });
 });
 
@@ -1227,6 +1244,120 @@ app.post('/api/admin/categories', adminRequired, async (req, res) => {
     if (exists) return res.status(409).json({ error: 'Category already exists' });
     const cat = await prisma.category.create({ data: { name: name.trim(), slug } });
     res.status(201).json(cat);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/auth/verify-email', async (req, res) => {
+  try {
+    const { token } = req.body;
+    if (!token) return res.status(400).json({ error: 'Token required' });
+
+    const record = await prisma.verificationToken.findUnique({ where: { token } });
+    if (!record) return res.status(404).json({ error: 'Invalid token' });
+    if (record.expiresAt < new Date()) {
+      await prisma.verificationToken.delete({ where: { id: record.id } });
+      return res.status(400).json({ error: 'Token expired — please request a new one' });
+    }
+
+    await prisma.user.update({
+      where: { id: record.userId },
+      data: { emailVerified: true }
+    });
+    await prisma.verificationToken.deleteMany({ where: { userId: record.userId } });
+
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('VERIFY EMAIL failed:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/auth/resend-verification', authRequired, async (req, res) => {
+  try {
+    const user = await prisma.user.findUnique({ where: { id: req.user.id } });
+    if (!user) return res.status(404).json({ error: 'User not found' });
+    if (user.emailVerified) return res.json({ ok: true, alreadyVerified: true });
+
+    await prisma.verificationToken.deleteMany({ where: { userId: user.id } });
+    const token = crypto.randomBytes(32).toString('hex');
+    await prisma.verificationToken.create({
+      data: { userId: user.id, token, expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000) }
+    });
+    await sendVerificationEmail(user.email, user.name, token);
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/auth/forgot-password', authLimiter, async (req, res) => {
+  try {
+    const { email } = req.body;
+    if (!email) return res.status(400).json({ error: 'Email required' });
+
+    // Always respond success to avoid email enumeration
+    const user = await prisma.user.findUnique({ where: { email } });
+    if (user) {
+      await prisma.passwordResetToken.deleteMany({ where: { userId: user.id } });
+      const token = crypto.randomBytes(32).toString('hex');
+      await prisma.passwordResetToken.create({
+        data: {
+          userId: user.id,
+          token,
+          expiresAt: new Date(Date.now() + 30 * 60 * 1000)
+        }
+      });
+      sendPasswordResetEmail(user.email, user.name, token).catch(err =>
+        console.error('SEND RESET EMAIL failed:', err.message)
+      );
+    }
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/auth/reset-password', authLimiter, async (req, res) => {
+  try {
+    const { token, password } = req.body;
+    if (!token || !password) return res.status(400).json({ error: 'token and password required' });
+    if (password.length < 6) return res.status(400).json({ error: 'Password must be at least 6 characters' });
+
+    const record = await prisma.passwordResetToken.findUnique({ where: { token } });
+    if (!record) return res.status(404).json({ error: 'Invalid token' });
+    if (record.usedAt) return res.status(400).json({ error: 'Token already used' });
+    if (record.expiresAt < new Date()) return res.status(400).json({ error: 'Token expired' });
+
+    const passwordHash = await bcrypt.hash(password, 10);
+    await prisma.user.update({
+      where: { id: record.userId },
+      data: { passwordHash }
+    });
+    await prisma.passwordResetToken.update({
+      where: { id: record.id },
+      data: { usedAt: new Date() }
+    });
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/me/change-password', authRequired, async (req, res) => {
+  try {
+    const { currentPassword, newPassword } = req.body;
+    if (!currentPassword || !newPassword) return res.status(400).json({ error: 'Both passwords required' });
+    if (newPassword.length < 6) return res.status(400).json({ error: 'New password too short' });
+
+    const user = await prisma.user.findUnique({ where: { id: req.user.id } });
+    const ok = await bcrypt.compare(currentPassword, user.passwordHash);
+    if (!ok) return res.status(401).json({ error: 'Current password is wrong' });
+
+    const passwordHash = await bcrypt.hash(newPassword, 10);
+    await prisma.user.update({ where: { id: user.id }, data: { passwordHash } });
+    res.json({ ok: true });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
