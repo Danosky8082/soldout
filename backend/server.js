@@ -812,7 +812,7 @@ app.post('/api/admin/users/:id/block', adminRequired, async (req, res) => {
     const user = await prisma.user.update({
       where: { id: req.params.id },
       data: { isBlocked: true },
-            select: {
+      select: {
         id: true, name: true, email: true, role: true, isBlocked: true,
         avatarUrl: true, emailVerified: true, createdAt: true
       }
@@ -829,7 +829,10 @@ app.post('/api/admin/users/:id/unblock', adminRequired, async (req, res) => {
     const user = await prisma.user.update({
       where: { id: req.params.id },
       data: { isBlocked: false },
-      select: { id: true, name: true, email: true, role: true, isBlocked: true }
+      select: {
+        id: true, name: true, email: true, role: true, isBlocked: true,
+        avatarUrl: true, emailVerified: true, createdAt: true
+      }
     });
     res.json(user);
   } catch (err) {
@@ -847,11 +850,11 @@ app.post('/api/admin/users/:id/role', adminRequired, async (req, res) => {
     }
     const user = await prisma.user.update({
       where: { id: req.params.id },
-      data: { role },      select: {
+      data: { role },
+      select: {
         id: true, name: true, email: true, role: true, isBlocked: true,
         avatarUrl: true, emailVerified: true, createdAt: true
       }
-      select: { id: true, name: true, email: true, role: true, isBlocked: true }
     });
     res.json(user);
   } catch (err) {
