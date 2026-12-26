@@ -1715,81 +1715,90 @@ onEnded={(e) => {
             )}
 
             {page === 'profile' && (
-  <div className="max-w-lg mx-auto bg-[#181818] border border-gray-800 rounded-xl p-6 animate-fadein">
-    <div className="flex items-center gap-3 mb-4">
-      <h1 className="text-2xl font-bold text-white">My Profile</h1>
-    </div>
+  <div className="max-w-lg mx-auto bg-[#181818] border border-gray-800 rounded-xl p-6 animate-fadein space-y-6">
+    <h1 className="text-2xl font-bold text-white">My Profile</h1>
 
     {!user ? (
       <p className="text-gray-400">Please sign in.</p>
     ) : (
       <>
-        <div className="flex items-center gap-3 sm:gap-4 mb-5 min-w-0">
-  <div className="shrink-0">
-    <Avatar name={user.name} url={user.avatarUrl} size={72} />
-  </div>
-  <div className="mt-6 border-t border-gray-800 pt-5">
-  <h2 className="text-base font-bold text-white mb-3">Change Password</h2>
-  <form onSubmit={changePasswordNow} className="space-y-3">
-    <input
-      required
-      type="password"
-      value={changePw.current}
-      onChange={(e) => setChangePw({ ...changePw, current: e.target.value })}
-      placeholder="Current password"
-      className="w-full bg-[#121212] border border-gray-700 p-2 rounded-lg text-gray-100"
-    />
-    <input
-      required
-      type="password"
-      value={changePw.next}
-      onChange={(e) => setChangePw({ ...changePw, next: e.target.value })}
-      placeholder="New password (min 6)"
-      className="w-full bg-[#121212] border border-gray-700 p-2 rounded-lg text-gray-100"
-    />
-    <button
-      type="submit"
-      disabled={changePwBusy}
-      className="w-full bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white py-2 rounded-full font-semibold transition"
-    >
-      {changePwBusy ? 'Updating...' : 'Update password'}
-    </button>
-  </form>
-</div>
-  <div className="min-w-0">
-    <p className="text-base sm:text-lg font-bold text-white truncate">{user.name}</p>
-    <p className="text-xs text-gray-400 truncate">{user.email} • {user.role}</p>
-  </div>
-</div>
-
-        <form onSubmit={uploadAvatar} className="space-y-3">
-          <div>
-            <label className="block text-xs text-gray-400 mb-1">Upload profile picture (JPG/PNG/WebP)</label>
-            <input
-              type="file"
-              accept="image/*"
-              onChange={(e) => setAvatarFile(e.target.files[0] || null)}
-              className="text-gray-300"
-            />
+        {/* Profile header */}
+        <div className="flex items-center gap-3 sm:gap-4 min-w-0">
+          <div className="shrink-0">
+            <Avatar name={user.name} url={user.avatarUrl} size={72} />
           </div>
+          <div className="min-w-0">
+            <p className="text-base sm:text-lg font-bold text-white truncate">{user.name}</p>
+            <p className="text-xs text-gray-400 truncate">{user.email} • {user.role}</p>
+            {!user.emailVerified && (
+              <p className="text-[11px] text-amber-400 mt-1">Email not verified</p>
+            )}
+          </div>
+        </div>
 
-          <button
-            type="submit"
-            disabled={avatarUploading || !avatarFile}
-            className="w-full bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white py-2 rounded-full font-semibold transition"
-          >
-            {avatarUploading ? 'Uploading...' : 'Save Picture'}
-          </button>
-        </form>
+        {/* Avatar upload */}
+        <div className="border-t border-gray-800 pt-5">
+          <h2 className="text-base font-bold text-white mb-3">Profile Picture</h2>
+          <form onSubmit={uploadAvatar} className="space-y-3">
+            <div>
+              <label className="block text-xs text-gray-400 mb-1">
+                Upload profile picture (JPG/PNG/WebP)
+              </label>
+              <input
+                type="file"
+                accept="image/*"
+                onChange={(e) => setAvatarFile(e.target.files[0] || null)}
+                className="text-gray-300"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={avatarUploading || !avatarFile}
+              className="w-full bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white py-2 rounded-full font-semibold transition"
+            >
+              {avatarUploading ? 'Uploading...' : 'Save Picture'}
+            </button>
+          </form>
 
-        {user.avatarUrl && (
-          <button
-            onClick={removeAvatar}
-            className="w-full mt-2 bg-[#272727] hover:bg-gray-700 text-gray-200 py-2 rounded-full text-sm font-semibold transition"
-          >
-            Remove Picture
-          </button>
-        )}
+          {user.avatarUrl && (
+            <button
+              onClick={removeAvatar}
+              className="w-full mt-2 bg-[#272727] hover:bg-gray-700 text-gray-200 py-2 rounded-full text-sm font-semibold transition"
+            >
+              Remove Picture
+            </button>
+          )}
+        </div>
+
+        {/* Change password */}
+        <div className="border-t border-gray-800 pt-5">
+          <h2 className="text-base font-bold text-white mb-3">Change Password</h2>
+          <form onSubmit={changePasswordNow} className="space-y-3">
+            <input
+              required
+              type="password"
+              value={changePw.current}
+              onChange={(e) => setChangePw({ ...changePw, current: e.target.value })}
+              placeholder="Current password"
+              className="w-full bg-[#121212] border border-gray-700 p-2 rounded-lg text-gray-100"
+            />
+            <input
+              required
+              type="password"
+              value={changePw.next}
+              onChange={(e) => setChangePw({ ...changePw, next: e.target.value })}
+              placeholder="New password (min 6)"
+              className="w-full bg-[#121212] border border-gray-700 p-2 rounded-lg text-gray-100"
+            />
+            <button
+              type="submit"
+              disabled={changePwBusy}
+              className="w-full bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white py-2 rounded-full font-semibold transition"
+            >
+              {changePwBusy ? 'Updating...' : 'Update password'}
+            </button>
+          </form>
+        </div>
       </>
     )}
   </div>
