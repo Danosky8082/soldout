@@ -191,7 +191,7 @@ sendVerificationEmail(email, name, verifyToken).catch(err =>
     res.status(201).json({
       token,
       refreshToken,
-        user: { id: user.id, name: user.name, email: user.email, role: user.role, avatarUrl: user.avatarUrl, emailVerified: user.emailVerified }
+        user: { id: user.id, name: user.name, email: user.email, role: user.role, avatarUrl: user.avatarUrl, emailVerified: user.emailVerified, googleId: user.googleId }
     });
   } catch (err) {
     console.error('REGISTER failed:', err);
@@ -223,7 +223,7 @@ app.get('/api/auth/google/callback',
 
       // Redirect to frontend with token in query string (frontend reads it)
       const redirectUrl = `${process.env.CLIENT_URL}/auth/success?token=${token}&refreshToken=${refreshToken}&user=${encodeURIComponent(JSON.stringify({
-        id: user.id, name: user.name, email: user.email, role: user.role, avatarUrl: user.avatarUrl, emailVerified: user.emailVerified
+        id: user.id, name: user.name, email: user.email, role: user.role, avatarUrl: user.avatarUrl, emailVerified: user.emailVerified, googleId: user.googleId
       }))}`;
       res.redirect(redirectUrl);
     } catch (err) {
@@ -253,7 +253,7 @@ app.post('/api/auth/login', authLimiter, validate(loginSchema), async (req, res)
     res.json({
       token,
       refreshToken,
-        user: { id: user.id, name: user.name, email: user.email, role: user.role, avatarUrl: user.avatarUrl, emailVerified: user.emailVerified }
+        user: { id: user.id, name: user.name, email: user.email, role: user.role, avatarUrl: user.avatarUrl, emailVerified: user.emailVerified,  googleId: user.googleId }
       
     });
   } catch (err) {
@@ -284,7 +284,7 @@ app.post('/api/auth/refresh', async (req, res) => {
     res.json({
       token,
       refreshToken,
-        user: { id: user.id, name: user.name, email: user.email, role: user.role, avatarUrl: user.avatarUrl, emailVerified: user.emailVerified }
+        user: { id: user.id, name: user.name, email: user.email, role: user.role, avatarUrl: user.avatarUrl, emailVerified: user.emailVerified, googleId: user.googleId }
     });
   } catch (err) {
     res.status(401).json({ error: 'Invalid or expired refresh token' });
@@ -299,7 +299,7 @@ app.post('/api/auth/logout', (req, res) => {
 app.get('/api/auth/me', authRequired, async (req, res) => {
   const user = await prisma.user.findUnique({
   where: { id: req.user.id },
-  select: { id: true, name: true, email: true, role: true, isBlocked: true, avatarUrl: true, emailVerified: true }
+  select: { id: true, name: true, email: true, role: true, isBlocked: true, avatarUrl: true, emailVerified: true, googleId: true }
 });
   res.json({ user });
 });
@@ -771,9 +771,10 @@ app.get('/api/admin/users', adminRequired, async (req, res) => {
     const users = await prisma.user.findMany({
       orderBy: { createdAt: 'desc' },
       select: {
-  id: true, name: true, email: true, role: true, isBlocked: true, avatarUrl: true, createdAt: true,
-  _count: { select: { videos: true, comments: true } }
-}
+        id: true, name: true, email: true, role: true, isBlocked: true,
+        avatarUrl: true, emailVerified: true, createdAt: true,
+        _count: { select: { videos: true, comments: true } }
+      }
     });
     res.json({ users });
   } catch (err) {
@@ -793,7 +794,10 @@ app.post('/api/admin/users', adminRequired, async (req, res) => {
     const passwordHash = await bcrypt.hash(password, 10);
     const user = await prisma.user.create({
       data: { name, email, passwordHash, role: role === 'ADMIN' ? 'ADMIN' : 'USER' },
-      select: { id: true, name: true, email: true, role: true, isBlocked: true, createdAt: true }
+            select: {
+        id: true, name: true, email: true, role: true, isBlocked: true,
+        avatarUrl: true, emailVerified: true, createdAt: true
+      }
     });
     res.status(201).json(user);
   } catch (err) {
@@ -808,7 +812,10 @@ app.post('/api/admin/users/:id/block', adminRequired, async (req, res) => {
     const user = await prisma.user.update({
       where: { id: req.params.id },
       data: { isBlocked: true },
-      select: { id: true, name: true, email: true, role: true, isBlocked: true }
+            select: {
+        id: true, name: true, email: true, role: true, isBlocked: true,
+        avatarUrl: true, emailVerified: true, createdAt: true
+      }
     });
     res.json(user);
   } catch (err) {
@@ -840,7 +847,10 @@ app.post('/api/admin/users/:id/role', adminRequired, async (req, res) => {
     }
     const user = await prisma.user.update({
       where: { id: req.params.id },
-      data: { role },
+      data: { role },      select: {
+        id: true, name: true, email: true, role: true, isBlocked: true,
+        avatarUrl: true, emailVerified: true, createdAt: true
+      }
       select: { id: true, name: true, email: true, role: true, isBlocked: true }
     });
     res.json(user);
@@ -1144,7 +1154,7 @@ app.post('/api/me/avatar', authRequired, upload.single('avatar'), async (req, re
     const user = await prisma.user.update({
       where: { id: req.user.id },
       data: { avatarUrl },
-      select: { id: true, name: true, email: true, role: true, avatarUrl: true }
+      select: { id: true, name: true, email: true, role: true, avatarUrl: true, emailVerified: true, googleId: true }
     });
     res.json(user);
   } catch (err) {
@@ -1159,7 +1169,7 @@ app.delete('/api/me/avatar', authRequired, async (req, res) => {
     const user = await prisma.user.update({
       where: { id: req.user.id },
       data: { avatarUrl: null },
-      select: { id: true, name: true, email: true, role: true, avatarUrl: true }
+      select: { id: true, name: true, email: true, role: true, avatarUrl: true, emailVerified: true, googleId: true }
     });
     res.json(user);
   } catch (err) {
@@ -1312,6 +1322,43 @@ app.put('/api/me/videos/:id', authRequired, async (req, res) => {
     res.json(updated);
   } catch (err) {
     console.error('EDIT VIDEO failed:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Admin: update user info (name, email, role, emailVerified)
+app.put('/api/admin/users/:id', adminRequired, async (req, res) => {
+  try {
+    const { name, email, role, emailVerified } = req.body;
+    if (!name || !email) return res.status(400).json({ error: 'name and email required' });
+    if (role && !['USER', 'ADMIN'].includes(role)) return res.status(400).json({ error: 'Invalid role' });
+
+    // Prevent changing the admin's own role to USER accidentally
+    if (req.params.id === req.user.id && role === 'USER') {
+      return res.status(400).json({ error: 'You cannot demote yourself' });
+    }
+
+    const existing = await prisma.user.findUnique({ where: { email } });
+    if (existing && existing.id !== req.params.id) {
+      return res.status(409).json({ error: 'Email already in use' });
+    }
+
+    const user = await prisma.user.update({
+      where: { id: req.params.id },
+      data: {
+        name: name.trim(),
+        email: email.trim(),
+        ...(role ? { role } : {}),
+        ...(typeof emailVerified === 'boolean' ? { emailVerified } : {})
+      },
+      select: {
+        id: true, name: true, email: true, role: true, isBlocked: true,
+        avatarUrl: true, emailVerified: true, createdAt: true
+      }
+    });
+    res.json(user);
+  } catch (err) {
+    console.error('ADMIN edit user failed:', err);
     res.status(500).json({ error: err.message });
   }
 });

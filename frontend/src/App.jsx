@@ -1194,7 +1194,7 @@ const sortedComments = (list) => {
           <span>{info}</span><button onClick={() => setInfo('')} className="underline">dismiss</button>
         </div>
       )}
-      {user && !user.emailVerified && (
+      {user && !user.emailVerified && !user.googleId && (
   <div className="bg-amber-900/40 border-b border-amber-700 text-amber-200 text-sm px-4 py-2 flex justify-between items-center">
     <span>Please verify your email to unlock all features.</span>
     <button
@@ -1845,7 +1845,7 @@ onEnded={(e) => {
           <div className="min-w-0">
             <p className="text-base sm:text-lg font-bold text-white truncate">{user.name}</p>
             <p className="text-xs text-gray-400 truncate">{user.email} • {user.role}</p>
-            {!user.emailVerified && (
+            {!user.emailVerified && !user.googleId && (
               <p className="text-[11px] text-amber-400 mt-1">Email not verified</p>
             )}
           </div>
@@ -2588,6 +2588,9 @@ function AdminUsers() {
   const [err, setErr] = useState('');
   const [msg, setMsg] = useState('');
   const [form, setForm] = useState({ name: '', email: '', password: '', role: 'USER' });
+  const [editingUser, setEditingUser] = useState(null);
+  const [editForm, setEditForm] = useState({ name: '', email: '', role: 'USER', emailVerified: false });
+  const [editBusy, setEditBusy] = useState(false);
 
   const load = async () => {
     setLoading(true);
@@ -2604,7 +2607,11 @@ function AdminUsers() {
   const createUser = async (e) => {
     e.preventDefault(); setErr(''); setMsg('');
     try {
-      const res = await apiFetch(`/admin/users`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...authHeaders() }, body: JSON.stringify(form) });
+      const res = await apiFetch(`/admin/users`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
+        body: JSON.stringify(form)
+      });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error);
       setMsg(`Created ${json.name} (${json.role})`);
@@ -2617,32 +2624,56 @@ function AdminUsers() {
     setErr(''); setMsg('');
     try {
       const res = await apiFetch(`/admin/users/${id}/${path}`, {
-  method, headers: { 'Content-Type': 'application/json', ...authHeaders() },
-  body: method === 'DELETE' ? undefined : JSON.stringify(body)
-});
+        method,
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
+        body: method === 'DELETE' ? undefined : JSON.stringify(body)
+      });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error);
       await load();
     } catch (e) { setErr(e.message); }
   };
 
+  const saveEditUser = async (e) => {
+    e.preventDefault();
+    setEditBusy(true);
+    try {
+      const res = await apiFetch(`/admin/users/${editingUser.id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
+        body: JSON.stringify(editForm)
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error);
+      setEditingUser(null);
+      await load();
+    } catch (e) { setErr(e.message); }
+    finally { setEditBusy(false); }
+  };
+
   return (
     <div>
       {err && <div className="text-red-400 text-sm mb-3">{err}</div>}
       {msg && <div className="text-green-400 text-sm mb-3">{msg}</div>}
+
       <div className="bg-[#181818] border border-gray-800 rounded-xl p-4 mb-6">
-        <h3 className="font-bold text-white mb-3 flex items-center gap-2"><UserPlus className="w-4 h-4" /> Create User / Admin</h3>
+        <h3 className="font-bold text-white mb-3 flex items-center gap-2">
+          <UserPlus className="w-4 h-4" /> Create User / Admin
+        </h3>
         <form onSubmit={createUser} className="grid grid-cols-1 md:grid-cols-5 gap-2">
           <input required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="Name" className="bg-[#121212] border border-gray-700 p-2 rounded text-sm text-gray-100" />
           <input required type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} placeholder="Email" className="bg-[#121212] border border-gray-700 p-2 rounded text-sm text-gray-100" />
           <input required type="password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} placeholder="Password (min 6)" className="bg-[#121212] border border-gray-700 p-2 rounded text-sm text-gray-100" />
           <select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })} className="bg-[#121212] border border-gray-700 p-2 rounded text-sm text-gray-100">
-            <option value="USER">USER</option><option value="ADMIN">ADMIN</option>
+            <option value="USER">USER</option>
+            <option value="ADMIN">ADMIN</option>
           </select>
           <button type="submit" className="bg-red-600 hover:bg-red-700 text-white px-3 py-2 rounded-full text-sm font-semibold transition">Create</button>
         </form>
       </div>
+
       {loading && <div className="flex items-center gap-2 text-gray-400 text-sm"><Loader2 className="w-4 h-4 animate-spin" /> Loading users...</div>}
+
       {!loading && (
         <div className="space-y-2">
           {users.map((u) => (
@@ -2650,19 +2681,107 @@ function AdminUsers() {
               <Avatar name={u.name} url={u.avatarUrl} size={36} />
               <div className="flex-1 min-w-[180px]">
                 <p className="text-sm font-semibold text-white">{u.name} {u.isBlocked && <span className="text-red-400 text-xs">(BLOCKED)</span>}</p>
-                <p className="text-xs text-gray-400">{u.email} • {u._count?.videos || 0} videos • {u._count?.comments || 0} comments</p>
+                <p className="text-xs text-gray-400">
+                  {u.email} • {u._count?.videos || 0} videos • {u._count?.comments || 0} comments
+                  {u.emailVerified && <span className="text-green-400 ml-1">• ✓ verified</span>}
+                </p>
               </div>
+
               <select value={u.role} onChange={(e) => action(u.id, 'role', 'POST', { role: e.target.value })} className="bg-[#121212] border border-gray-700 rounded p-1.5 text-xs text-gray-100">
-                <option value="USER">USER</option><option value="ADMIN">ADMIN</option>
+                <option value="USER">USER</option>
+                <option value="ADMIN">ADMIN</option>
               </select>
+
+              <button
+                onClick={() => {
+                  setEditingUser(u);
+                  setEditForm({
+                    name: u.name,
+                    email: u.email,
+                    role: u.role,
+                    emailVerified: !!u.emailVerified
+                  });
+                }}
+                className="flex items-center gap-1 bg-[#272727] hover:bg-gray-700 text-gray-200 px-3 py-1.5 rounded-full text-xs font-semibold transition"
+              >
+                <Pencil className="w-3.5 h-3.5" /> Edit
+              </button>
+
               {u.isBlocked ? (
-                <button onClick={() => action(u.id, 'unblock')} className="flex items-center gap-1 bg-green-600 hover:bg-green-700 text-white px-3 py-1.5 rounded-full text-xs font-semibold transition"><CheckCircle2 className="w-3.5 h-3.5" /> Unblock</button>
+                <button onClick={() => action(u.id, 'unblock')} className="flex items-center gap-1 bg-green-600 hover:bg-green-700 text-white px-3 py-1.5 rounded-full text-xs font-semibold transition">
+                  <CheckCircle2 className="w-3.5 h-3.5" /> Unblock
+                </button>
               ) : (
-                <button onClick={() => action(u.id, 'block')} className="flex items-center gap-1 bg-amber-600 hover:bg-amber-700 text-white px-3 py-1.5 rounded-full text-xs font-semibold transition"><Ban className="w-3.5 h-3.5" /> Block</button>
+                <button onClick={() => action(u.id, 'block')} className="flex items-center gap-1 bg-amber-600 hover:bg-amber-700 text-white px-3 py-1.5 rounded-full text-xs font-semibold transition">
+                  <Ban className="w-3.5 h-3.5" /> Block
+                </button>
               )}
-              <button onClick={() => action(u.id, '', 'DELETE')} className="flex items-center gap-1 bg-red-600 hover:bg-red-700 text-white px-3 py-1.5 rounded-full text-xs font-semibold transition"><Trash2 className="w-3.5 h-3.5" /> Delete</button>
+
+              <button onClick={() => action(u.id, '', 'DELETE')} className="flex items-center gap-1 bg-red-600 hover:bg-red-700 text-white px-3 py-1.5 rounded-full text-xs font-semibold transition">
+                <Trash2 className="w-3.5 h-3.5" /> Delete
+              </button>
             </div>
           ))}
+        </div>
+      )}
+
+      {editingUser && (
+        <div className="fixed inset-0 z-[95] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <form onSubmit={saveEditUser} className="bg-[#181818] border border-gray-800 rounded-xl p-6 max-w-md w-full space-y-3 animate-pop">
+            <h2 className="text-lg font-bold text-white flex items-center gap-2">
+              <Pencil className="w-5 h-5 text-red-500" /> Edit User
+            </h2>
+
+            <input
+              required
+              value={editForm.name}
+              onChange={(e) => setEditForm({ ...editForm, name: e.target.value })}
+              placeholder="Name"
+              className="w-full bg-[#121212] border border-gray-700 p-2 rounded-lg text-sm text-gray-100"
+            />
+            <input
+              required
+              type="email"
+              value={editForm.email}
+              onChange={(e) => setEditForm({ ...editForm, email: e.target.value })}
+              placeholder="Email"
+              className="w-full bg-[#121212] border border-gray-700 p-2 rounded-lg text-sm text-gray-100"
+            />
+            <select
+              value={editForm.role}
+              onChange={(e) => setEditForm({ ...editForm, role: e.target.value })}
+              className="w-full bg-[#121212] border border-gray-700 p-2 rounded-lg text-sm text-gray-100"
+            >
+              <option value="USER">USER</option>
+              <option value="ADMIN">ADMIN</option>
+            </select>
+
+            <label className="flex items-center gap-2 text-sm text-gray-300">
+              <input
+                type="checkbox"
+                checked={editForm.emailVerified}
+                onChange={(e) => setEditForm({ ...editForm, emailVerified: e.target.checked })}
+              />
+              Email verified
+            </label>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditingUser(null)}
+                className="px-4 py-1.5 rounded-full text-sm bg-[#272727] text-gray-200 hover:bg-gray-700 transition"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={editBusy}
+                className="px-4 py-1.5 rounded-full text-sm bg-red-600 text-white hover:bg-red-700 disabled:opacity-50 transition"
+              >
+                {editBusy ? 'Saving...' : 'Save changes'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>
@@ -2741,6 +2860,8 @@ function AdminAnalytics() {
   );
 }
 
+
+
 function AdminReports() {
   const [reports, setReports] = useState([]);
   const [status, setStatus] = useState('OPEN');
@@ -2814,6 +2935,23 @@ function AdminReports() {
     </div>
   );
 }
+
+const saveEditUser = async (e) => {
+  e.preventDefault();
+  setEditBusy(true);
+  try {
+    const res = await apiFetch(`/admin/users/${editingUser.id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', ...authHeaders() },
+      body: JSON.stringify(editForm)
+    });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.error);
+    setEditingUser(null);
+    await load();
+  } catch (e) { setErr(e.message); }
+  finally { setEditBusy(false); }
+};
 
 function EditVideoModal({ editingVideo, setEditingVideo, categories, onSave }) {
   const [form, setForm] = useState(editingVideo);
