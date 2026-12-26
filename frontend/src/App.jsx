@@ -498,6 +498,10 @@ const [viewedIds, setViewedIds] = useState(() => new Set());
     const [probing, setProbing] = useState(false);
     const [autoThumbPreview, setAutoThumbPreview] = useState(null);
     const [myVideos, setMyVideos] = useState([]);
+    const [myVideosFilter, setMyVideosFilter] = useState('ALL'); // ALL | PENDING | APPROVED | REJECTED
+    const [myVideosSort, setMyVideosSort] = useState('newest'); // newest | oldest | views | likes | title
+    const [bulkSelected, setBulkSelected] = useState(() => new Set());
+    const [bulkBusy, setBulkBusy] = useState(false);
     const [myVideosLoading, setMyVideosLoading] = useState(false);
     const [editingVideo, setEditingVideo] = useState(null); // { id, title, description, synopsis, categoryIds }  
     const [shorts, setShorts] = useState([]);
@@ -645,6 +649,53 @@ const fetchRelated = async (videoId) => {
     setMyVideos(data);
   } catch (e) { setError('Could not load your videos: ' + e.message); }
   finally { setMyVideosLoading(false); }
+};
+
+  const resubmitVideo = async (id) => {
+  if (!requireAuth('resubmit videos')) return;
+  if (!confirm('Resubmit this video for admin review?')) return;
+  beginBar();
+  try {
+    const res = await apiFetch(`/me/videos/${id}/resubmit`, {
+      method: 'POST',
+      headers: authHeaders()
+    });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.error);
+    await fetchMyVideos();
+    setInfo('Resubmitted! An admin will review it again.');
+  } catch (e) { setError('Resubmit failed: ' + e.message); }
+  finally { endBar(); }
+};
+
+const deleteBulk = async () => {
+  if (!bulkSelected.size) return;
+  if (!confirm(`Delete ${bulkSelected.size} videos? This cannot be undone.`)) return;
+  setBulkBusy(true);
+  try {
+    for (const id of bulkSelected) {
+      await apiFetch(`/me/videos/${id}`, { method: 'DELETE', headers: authHeaders() });
+    }
+    setBulkSelected(new Set());
+    await fetchMyVideos();
+  } catch (e) { setError('Bulk delete failed: ' + e.message); }
+  finally { setBulkBusy(false); }
+};
+
+const toggleBulk = (id) => {
+  setBulkSelected(prev => {
+    const next = new Set(prev);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    return next;
+  });
+};
+
+const toggleBulkAll = (ids) => {
+  setBulkSelected(prev => {
+    if (prev.size === ids.length) return new Set();
+    return new Set(ids);
+  });
 };
 
 const fetchContinueWatching = async () => {
@@ -2184,96 +2235,229 @@ const sortedComments = (list) => {
       </p>
     )}
 
-    {user && !myVideosLoading && myVideos.length > 0 && (
-      <div className="space-y-4">
-        {myVideos.map(v => (
-          <div key={v.id} className="bg-[#181818] border border-gray-800 rounded-xl p-4 flex flex-col sm:flex-row gap-4">
-  <div className="w-full sm:w-48 h-40 sm:h-28 bg-black rounded-lg overflow-hidden shrink-0 relative">
-              <img src={v.thumbnailUrl} alt={v.title} className="w-full h-full object-cover" />
-              <span className={`absolute top-1.5 left-1.5 text-[10px] px-1.5 py-0.5 rounded font-semibold ${
-                v.status === 'PENDING' ? 'bg-amber-600 text-white' :
-                v.status === 'APPROVED' ? 'bg-green-600 text-white' :
-                'bg-red-600 text-white'
-              }`}>{v.status}</span>
-            </div>
+    {user && !myVideosLoading && myVideos.length > 0 && (() => {
+      // Compute summary
+      const totalVideos = myVideos.length;
+      const totalViews = myVideos.reduce((s, v) => s + (v.views || 0), 0);
+      const totalLikes = myVideos.reduce((s, v) => s + (v._count?.likes || 0), 0);
+      const totalComments = myVideos.reduce((s, v) => s + (v._count?.comments || 0), 0);
+      const approvedCount = myVideos.filter(v => v.status === 'APPROVED').length;
+      const pendingCount = myVideos.filter(v => v.status === 'PENDING').length;
+      const rejectedCount = myVideos.filter(v => v.status === 'REJECTED').length;
 
-            <div className="flex-1 min-w-0">
-              <div className="flex items-center gap-2">
-  <Avatar name={user.name} url={user.avatarUrl} size={20} />
-  <div className="flex items-center gap-2">
-  <Avatar name={v.user?.name || 'U'} url={v.user?.avatarUrl} size={24} />
-  <h3 className="font-bold text-white">{v.title}</h3>
-</div>
-</div>
-              <p className="text-xs text-gray-400 mt-1">
-                {formatViews(v.views)} views • {v._count?.likes || 0} likes • {v._count?.comments || 0} comments • {v._count?.soundtracks || 0} soundtracks
+      // Filter + sort
+      let filtered = myVideosFilter === 'ALL' ? [...myVideos] : myVideos.filter(v => v.status === myVideosFilter);
+      if (myVideosSort === 'newest') filtered.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+      else if (myVideosSort === 'oldest') filtered.sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
+      else if (myVideosSort === 'views') filtered.sort((a, b) => (b.views || 0) - (a.views || 0));
+      else if (myVideosSort === 'likes') filtered.sort((a, b) => (b._count?.likes || 0) - (a._count?.likes || 0));
+      else if (myVideosSort === 'title') filtered.sort((a, b) => a.title.localeCompare(b.title));
+
+      const allIds = filtered.map(v => v.id);
+      const allSelected = bulkSelected.size > 0 && bulkSelected.size === allIds.length;
+
+      return (
+        <>
+          {/* Summary cards */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-6">
+            <div className="bg-[#181818] border border-gray-800 rounded-xl p-3">
+              <p className="text-[10px] text-gray-400 uppercase">Total Videos</p>
+              <p className="text-xl font-bold text-white">{totalVideos}</p>
+              <p className="text-[10px] text-gray-500 mt-1">
+                {approvedCount} approved · {pendingCount} pending · {rejectedCount} rejected
               </p>
-
-              {v.categories?.length > 0 && (
-                <div className="flex gap-1 mt-2 flex-wrap">
-                  {v.categories.map(({ category }) => (
-                    <span key={category.id} className="text-[10px] px-1.5 py-0.5 rounded bg-gray-800 text-gray-300">
-                      {category.name}
-                    </span>
-                  ))}
-                </div>
-              )}
-
-              {v.moderationNote && v.status !== 'APPROVED' && (
-                <p className="text-xs text-amber-300 mt-2">Moderation note: {v.moderationNote}</p>
-              )}
-
-              <div className="flex gap-2 mt-3">
-                {v.status === 'APPROVED' && (
-                  <button
-                    onClick={() => fetchSingleVideo(v.id)}
-                    className="text-xs bg-red-600 hover:bg-red-700 text-white px-3 py-1.5 rounded-full transition flex items-center gap-1"
-                  >
-                    <PlaySquare className="w-3 h-3" /> Watch
-                  </button>
-                )}
-                <button
-                  onClick={() => setEditingVideo({
-                    id: v.id,
-                    title: v.title,
-                    description: v.description || '',
-                    synopsis: v.synopsis || '',
-                    categoryIds: (v.categories || []).map(c => c.category.id)
-                  })}
-                  className="text-xs bg-[#272727] hover:bg-gray-700 text-gray-200 px-3 py-1.5 rounded-full transition flex items-center gap-1"
-                >
-                  <Pencil className="w-3 h-3" /> Edit
-                </button>
-                <button
-                  onClick={async () => {
-                    if (!confirm(`Delete "${v.title}"? This cannot be undone.`)) return;
-                    beginBar();
-                    try {
-                      const res = await fetch(`${API}/me/videos/${v.id}`, {
-                        method: 'DELETE',
-                        headers: authHeaders()
-                      });
-                      const json = await res.json();
-                      if (!res.ok) throw new Error(json.error);
-                      await fetchMyVideos();
-                    } catch (e) {
-                      setError('Delete failed: ' + e.message);
-                    } finally {
-                      endBar();
-                    }
-                  }}
-                  className="text-xs bg-red-900/60 hover:bg-red-900 text-red-200 px-3 py-1.5 rounded-full transition flex items-center gap-1"
-                >
-                  <Trash2 className="w-3 h-3" /> Delete
-                </button>
-              </div>
+            </div>
+            <div className="bg-[#181818] border border-gray-800 rounded-xl p-3">
+              <p className="text-[10px] text-gray-400 uppercase">Total Views</p>
+              <p className="text-xl font-bold text-amber-400">{formatViews(totalViews)}</p>
+            </div>
+            <div className="bg-[#181818] border border-gray-800 rounded-xl p-3">
+              <p className="text-[10px] text-gray-400 uppercase">Total Likes</p>
+              <p className="text-xl font-bold text-purple-400">{formatViews(totalLikes)}</p>
+            </div>
+            <div className="bg-[#181818] border border-gray-800 rounded-xl p-3">
+              <p className="text-[10px] text-gray-400 uppercase">Total Comments</p>
+              <p className="text-xl font-bold text-green-400">{formatViews(totalComments)}</p>
             </div>
           </div>
-        ))}
-      </div>
-    )}
+
+          {/* Filter + Sort + Bulk bar */}
+          <div className="flex flex-wrap items-center gap-2 mb-4">
+            {['ALL', 'PENDING', 'APPROVED', 'REJECTED'].map(f => (
+              <button
+                key={f}
+                onClick={() => setMyVideosFilter(f)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-medium transition ${myVideosFilter === f ? 'bg-white text-black' : 'bg-[#272727] text-gray-300 hover:bg-gray-700'}`}
+              >
+                {f === 'ALL' ? `All (${totalVideos})` : `${f} (${f === 'PENDING' ? pendingCount : f === 'APPROVED' ? approvedCount : rejectedCount})`}
+              </button>
+            ))}
+
+            <select
+              value={myVideosSort}
+              onChange={(e) => setMyVideosSort(e.target.value)}
+              className="ml-auto bg-[#181818] border border-gray-700 rounded-lg px-2 py-1.5 text-xs text-gray-300"
+            >
+              <option value="newest">Newest first</option>
+              <option value="oldest">Oldest first</option>
+              <option value="views">Most viewed</option>
+              <option value="likes">Most liked</option>
+              <option value="title">Title A–Z</option>
+            </select>
+
+            {bulkSelected.size > 0 && (
+              <div className="flex items-center gap-2">
+                <span className="text-xs text-amber-400">{bulkSelected.size} selected</span>
+                <button
+                  onClick={deleteBulk}
+                  disabled={bulkBusy}
+                  className="text-xs bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white px-3 py-1.5 rounded-full"
+                >
+                  {bulkBusy ? 'Deleting...' : 'Delete selected'}
+                </button>
+                <button
+                  onClick={() => setBulkSelected(new Set())}
+                  className="text-xs bg-[#272727] hover:bg-gray-700 text-gray-300 px-3 py-1.5 rounded-full"
+                >
+                  Clear
+                </button>
+              </div>
+            )}
+          </div>
+
+          {filtered.length === 0 ? (
+            <p className="text-gray-400 text-sm">No videos in this status.</p>
+          ) : (
+            <>
+              {/* Select all row */}
+              <label className="flex items-center gap-2 text-xs text-gray-400 mb-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={allSelected}
+                  onChange={() => toggleBulkAll(allIds)}
+                />
+                Select all
+              </label>
+
+              <div className="space-y-4">
+                {filtered.map(v => (
+                  <div key={v.id} className="bg-[#181818] border border-gray-800 rounded-xl p-4 flex flex-col sm:flex-row gap-4">
+                    <div className="flex items-start gap-3 sm:contents">
+                      <input
+                        type="checkbox"
+                        checked={bulkSelected.has(v.id)}
+                        onChange={() => toggleBulk(v.id)}
+                        className="mt-2 sm:mt-0 shrink-0"
+                      />
+
+                      <div className="w-full sm:w-48 h-40 sm:h-28 bg-black rounded-lg overflow-hidden shrink-0 relative">
+                        <img src={v.thumbnailUrl} alt={v.title} className="w-full h-full object-cover" />
+                        <span className={`absolute top-1.5 left-1.5 text-[10px] px-1.5 py-0.5 rounded font-semibold ${
+                          v.status === 'PENDING' ? 'bg-amber-600 text-white' :
+                          v.status === 'APPROVED' ? 'bg-green-600 text-white' :
+                          'bg-red-600 text-white'
+                        }`}>{v.status}</span>
+                        <span className="absolute bottom-1.5 right-1.5 text-[10px] bg-black/80 text-white px-1.5 py-0.5 rounded">
+                          {v.duration}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center gap-2">
+                        <Avatar name={user.name} url={user.avatarUrl} size={20} />
+                        <div className="flex items-center gap-2 min-w-0">
+                          <h3 className="font-bold text-white truncate">{v.title}</h3>
+                        </div>
+                      </div>
+
+                      {/* Per-video stats */}
+                      <div className="flex flex-wrap gap-3 text-xs text-gray-400 mt-1">
+                        <span>👁 {formatViews(v.views)} views</span>
+                        <span>👍 {v._count?.likes || 0} likes</span>
+                        <span>💬 {v._count?.comments || 0} comments</span>
+                        <span>🎵 {v._count?.soundtracks || 0} soundtracks</span>
+                        {(v.views > 0) && (
+                          <span className="text-amber-400">
+                            ⚡ {((v._count?.likes || 0) / v.views * 100).toFixed(1)}% like rate
+                          </span>
+                        )}
+                      </div>
+
+                      {v.categories?.length > 0 && (
+                        <div className="flex gap-1 mt-2 flex-wrap">
+                          {v.categories.map(({ category }) => (
+                            <span key={category.id} className="text-[10px] px-1.5 py-0.5 rounded bg-gray-800 text-gray-300">
+                              {category.name}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+
+                      {v.moderationNote && v.status !== 'APPROVED' && (
+                        <p className="text-xs text-amber-300 mt-2">Moderation note: {v.moderationNote}</p>
+                      )}
+
+                      <div className="flex flex-wrap gap-2 mt-3">
+                        {v.status === 'APPROVED' && (
+                          <button
+                            onClick={() => fetchSingleVideo(v.id)}
+                            className="text-xs bg-red-600 hover:bg-red-700 text-white px-3 py-1.5 rounded-full transition flex items-center gap-1"
+                          >
+                            <PlaySquare className="w-3 h-3" /> Watch
+                          </button>
+                        )}
+                        {v.status === 'REJECTED' && (
+                          <button
+                            onClick={() => resubmitVideo(v.id)}
+                            className="text-xs bg-amber-600 hover:bg-amber-700 text-white px-3 py-1.5 rounded-full transition flex items-center gap-1"
+                          >
+                            <RotateCcw className="w-3 h-3" /> Resubmit
+                          </button>
+                        )}
+                        <button
+                          onClick={() => setEditingVideo({
+                            id: v.id,
+                            title: v.title,
+                            description: v.description || '',
+                            synopsis: v.synopsis || '',
+                            categoryIds: (v.categories || []).map(c => c.category.id)
+                          })}
+                          className="text-xs bg-[#272727] hover:bg-gray-700 text-gray-200 px-3 py-1.5 rounded-full transition flex items-center gap-1"
+                        >
+                          <Pencil className="w-3 h-3" /> Edit
+                        </button>
+                        <button
+                          onClick={async () => {
+                            if (!confirm(`Delete "${v.title}"? This cannot be undone.`)) return;
+                            beginBar();
+                            try {
+                              const res = await apiFetch(`/me/videos/${v.id}`, {
+                                method: 'DELETE',
+                                headers: authHeaders()
+                              });
+                              const json = await res.json();
+                              if (!res.ok) throw new Error(json.error);
+                              await fetchMyVideos();
+                            } catch (e) { setError('Delete failed: ' + e.message); }
+                            finally { endBar(); }
+                          }}
+                          className="text-xs bg-red-900/60 hover:bg-red-900 text-red-200 px-3 py-1.5 rounded-full transition flex items-center gap-1"
+                        >
+                          <Trash2 className="w-3 h-3" /> Delete
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
+        </>
+      );
+    })()}
   </div>
-)}
+)} 
 
             {page === 'upload' && (
               <div className="max-w-xl mx-auto bg-[#181818] border border-gray-800 p-6 rounded-xl shadow-sm animate-fadein">
@@ -3634,27 +3818,39 @@ function EditVideoModal({ editingVideo, setEditingVideo, categories, onSave }) {
           <Pencil className="w-5 h-5 text-red-500" /> Edit Video
         </h2>
 
-        <input
-          required
-          value={form.title}
-          onChange={(e) => setForm({ ...form, title: e.target.value })}
-          placeholder="Title"
-          className="w-full bg-[#121212] border border-gray-700 p-2 rounded-lg text-sm text-gray-100"
-        />
-        <textarea
-          value={form.description}
-          onChange={(e) => setForm({ ...form, description: e.target.value })}
-          placeholder="Description"
-          rows={2}
-          className="w-full bg-[#121212] border border-gray-700 p-2 rounded-lg text-sm text-gray-100"
-        />
-        <textarea
-          value={form.synopsis}
-          onChange={(e) => setForm({ ...form, synopsis: e.target.value })}
-          placeholder="Synopsis"
-          rows={3}
-          className="w-full bg-[#121212] border border-gray-700 p-2 rounded-lg text-sm text-gray-100"
-        />
+        <div>
+  <input
+    required
+    maxLength={120}
+    value={form.title}
+    onChange={(e) => setForm({ ...form, title: e.target.value })}
+    placeholder="Title"
+    className="w-full bg-[#121212] border border-gray-700 p-2 rounded-lg text-sm text-gray-100"
+  />
+  <p className="text-[10px] text-gray-500 mt-1 text-right">{form.title.length} / 120</p>
+</div>
+        <div>
+  <textarea
+    maxLength={1000}
+    value={form.description}
+    onChange={(e) => setForm({ ...form, description: e.target.value })}
+    placeholder="Description"
+    rows={2}
+    className="w-full bg-[#121212] border border-gray-700 p-2 rounded-lg text-sm text-gray-100"
+  />
+  <p className="text-[10px] text-gray-500 mt-1 text-right">{form.description.length} / 1000</p>
+</div>
+        <div>
+  <textarea
+    maxLength={2000}
+    value={form.synopsis}
+    onChange={(e) => setForm({ ...form, synopsis: e.target.value })}
+    placeholder="Synopsis"
+    rows={3}
+    className="w-full bg-[#121212] border border-gray-700 p-2 rounded-lg text-sm text-gray-100"
+  />
+  <p className="text-[10px] text-gray-500 mt-1 text-right">{form.synopsis.length} / 2000</p>
+</div>
 
         <div>
           <label className="block text-xs text-gray-400 mb-1">Categories</label>

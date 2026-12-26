@@ -1480,6 +1480,29 @@ app.put('/api/me/videos/:id', authRequired, async (req, res) => {
   }
 });
 
+// Resubmit a rejected video for re-review
+app.post('/api/me/videos/:id/resubmit', authRequired, async (req, res) => {
+  try {
+    const video = await prisma.video.findUnique({ where: { id: req.params.id } });
+    if (!video) return res.status(404).json({ error: 'Video not found' });
+    if (video.userId !== req.user.id) return res.status(403).json({ error: 'Not allowed' });
+    if (video.status !== 'REJECTED') {
+      return res.status(400).json({ error: 'Only rejected videos can be resubmitted' });
+    }
+    const updated = await prisma.video.update({
+      where: { id: req.params.id },
+      data: {
+        status: 'PENDING',
+        moderationNote: 'Resubmitted by creator — awaiting review'
+      }
+    });
+    res.json(updated);
+  } catch (err) {
+    console.error('RESUBMIT failed:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // Admin: update user info (name, email, role, emailVerified)
 app.put('/api/admin/users/:id', adminRequired, async (req, res) => {
   try {
