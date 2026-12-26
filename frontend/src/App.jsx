@@ -463,6 +463,10 @@ export default function App() {
   const [page, setPage] = useState('home');
   const [videos, setVideos] = useState([]);
   const [selectedVideo, setSelectedVideo] = useState(null);
+  const [theater, setTheater] = useState(false);
+  const [autoNext, setAutoNext] = useState(false);
+  const [playbackRate, setPlaybackRate] = useState(1);
+  const [relatedLimit, setRelatedLimit] = useState(6);
   const [commentText, setCommentText] = useState('');
   const [replyTo, setReplyTo] = useState(null);
   const [replyText, setReplyText] = useState('');
@@ -802,6 +806,31 @@ if (window.location.pathname.startsWith('/u/')) {
   }
 }, []);
 
+  // Keyboard shortcuts for the watch page
+useEffect(() => {
+  if (page !== 'watch') return;
+  const handler = (e) => {
+    // Ignore when typing in inputs
+    const tag = (e.target.tagName || '').toLowerCase();
+    if (tag === 'input' || tag === 'textarea' || e.target.isContentEditable) return;
+
+    const v = document.querySelector('video[data-watch-player="1"]');
+    if (!v) return;
+
+    if (e.code === 'Space') { e.preventDefault(); v.paused ? v.play() : v.pause(); }
+    else if (e.key === 'f' || e.key === 'F') {
+      const wrap = v.parentElement;
+      if (!document.fullscreenElement && wrap?.requestFullscreen) wrap.requestFullscreen().catch(() => {});
+      else if (document.exitFullscreen) document.exitFullscreen();
+    } else if (e.key === 'm' || e.key === 'M') { v.muted = !v.muted; }
+    else if (e.key === 'ArrowRight') { v.currentTime = Math.min((v.currentTime || 0) + 5, v.duration || 0); }
+    else if (e.key === 'ArrowLeft') { v.currentTime = Math.max((v.currentTime || 0) - 5, 0); }
+    else if (e.key === 't' || e.key === 'T') { setTheater(t => !t); }
+  };
+  window.addEventListener('keydown', handler);
+  return () => window.removeEventListener('keydown', handler);
+}, [page]);
+
   const saveProgress = async (videoId, progressSec, durationSec = 0) => {
   if (!user) return null;
   try {
@@ -819,6 +848,30 @@ if (window.location.pathname.startsWith('/u/')) {
     }
     return json;
   } catch { return null; }
+};
+
+  const handleAutoNext = () => {
+  if (!autoNext) return;
+  const list = related.length ? related : videos.filter(v => v.id !== selectedVideo.id);
+  if (!list.length) return;
+  fetchSingleVideo(list[0].id);
+};
+
+const shareVideo = async (platform) => {
+  const url = `${window.location.origin}/?v=${selectedVideo.id}`;
+  const text = `Watch "${selectedVideo.title}" on Soldout.com`;
+  if (platform === 'copy') {
+    try { await navigator.clipboard.writeText(url); setInfo('Link copied to clipboard'); }
+    catch { setError('Could not copy link'); }
+    return;
+  }
+  const encoded = encodeURIComponent(url);
+  const encodedText = encodeURIComponent(text);
+  let target = '';
+  if (platform === 'whatsapp') target = `https://wa.me/?text=${encodedText}%20${encoded}`;
+  else if (platform === 'x') target = `https://twitter.com/intent/tweet?text=${encodedText}&url=${encoded}`;
+  else if (platform === 'facebook') target = `https://www.facebook.com/sharer/sharer.php?u=${encoded}`;
+  if (target) window.open(target, '_blank');
 };
 
   const submitAuth = async (e) => {
@@ -1690,163 +1743,267 @@ const sortedComments = (list) => {
   </div>
 )}
 
-            {page === 'watch' && selectedVideo && (
-  <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 sm:gap-6 min-w-0">
-    <div className="lg:col-span-2 space-y-4 sm:space-y-6 min-w-0">
-                  <div className="rounded-xl overflow-hidden bg-black aspect-video">
-                    <video
-  src={selectedVideo.videoUrl}
-  controls
-  className="w-full h-full"
-  onLoadedMetadata={(e) => {
-    if (selectedVideo.progressSec && selectedVideo.progressSec > 2) {
-      try { e.target.currentTime = selectedVideo.progressSec; } catch {}
-    }
-  }}
-  onTimeUpdate={(e) => {
-  const t = e.target.currentTime;
-  const d = e.target.duration || 0;
-  if (Math.floor(t) % 5 === 0 && t > 0) {
-    saveProgress(selectedVideo.id, t, d);
-  }
-}}
-onPause={(e) => saveProgress(selectedVideo.id, e.target.currentTime, e.target.duration || 0)}
-onEnded={(e) => {
-  saveProgress(selectedVideo.id, e.target.duration || 0, e.target.duration || 0);
-  // remove from local continueWatching state immediately
-  setContinueWatching(prev => prev.filter(x => x.id !== selectedVideo.id));
-}}
-/>
-                  </div>
-                  <div className="flex items-start justify-between gap-3">
-  <h1 className="text-lg sm:text-xl font-bold text-white break-words">{selectedVideo.title}</h1>
-  <button onClick={toggleLike} className={`flex items-center gap-1 px-3 py-1.5 rounded-full text-sm transition shrink-0 ${selectedVideo.likedByMe ? 'bg-red-600 text-white' : 'bg-[#272727] text-gray-200 hover:bg-gray-700'}`}>
-    <ThumbsUp className="w-4 h-4" /> {selectedVideo._count?.likes || 0}
-  </button>
-</div>
-                  <div className="flex items-center gap-3">
-  <button
-    onClick={async () => {
-      const reason = prompt('Why are you reporting this video?');
-      if (!reason) return;
-      beginBar();
-      try {
-        const res = await fetch(`${API}/reports`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', ...authHeaders() },
-          body: JSON.stringify({ targetType: 'VIDEO', targetId: selectedVideo.id, reason })
-        });
-        const json = await res.json();
-        if (!res.ok) throw new Error(json.error);
-        setInfo('Report submitted. Thank you!');
-      } catch (e) { setError('Report failed: ' + e.message); }
-      finally { endBar(); }
-    }}
-    className="text-xs text-gray-400 hover:text-amber-400 flex items-center gap-1"
-  >
-    <Flag className="w-3 h-3" /> Report video
-  </button>
-</div>
+           {page === 'watch' && selectedVideo && (
+  <div className={theater ? 'space-y-4' : 'grid grid-cols-1 lg:grid-cols-3 gap-4 sm:gap-6 min-w-0'}>
+    {/* LEFT (or full-width in theater mode) */}
+    <div className={theater ? 'space-y-4' : 'lg:col-span-2 space-y-4 sm:space-y-6 min-w-0'}>
 
-                  {selectedVideo.categories?.length > 0 && (
-  <div className="flex flex-wrap gap-2">
-    {selectedVideo.categories.map(({ category }) => (
-      <button
-        key={category.id}
-        onClick={() => { selectCategory(category.slug); goTo('home'); }}
-        className="text-xs px-2 py-1 rounded-full bg-[#272727] hover:bg-gray-700 text-gray-300 transition flex items-center gap-1"
-      >
-        <Tag className="w-3 h-3" /> {category.name}
-      </button>
-    ))}
-  </div>
-                                  )}
-                                  <p className="text-xs text-gray-400">{formatViews(selectedVideo.views)} views</p>
+      {/* Video player container */}
+      <div className="rounded-xl overflow-hidden bg-black aspect-video relative group">
+        <video
+          data-watch-player="1"
+          src={selectedVideo.videoUrl}
+          controls
+          className="w-full h-full"
+          onLoadedMetadata={(e) => {
+            if (selectedVideo.progressSec && selectedVideo.progressSec > 2) {
+              try { e.target.currentTime = selectedVideo.progressSec; } catch {}
+            }
+            try { e.target.playbackRate = playbackRate; } catch {}
+          }}
+          onTimeUpdate={(e) => {
+            const t = e.target.currentTime;
+            const d = e.target.duration || 0;
+            if (Math.floor(t) % 5 === 0 && t > 0) saveProgress(selectedVideo.id, t, d);
+          }}
+          onPause={(e) => saveProgress(selectedVideo.id, e.target.currentTime, e.target.duration || 0)}
+          onRateChange={(e) => setPlaybackRate(e.target.playbackRate)}
+          onEnded={(e) => {
+            saveProgress(selectedVideo.id, e.target.duration || 0, e.target.duration || 0);
+            setContinueWatching(prev => prev.filter(x => x.id !== selectedVideo.id));
+            handleAutoNext();
+          }}
+        />
+      </div>
 
-                  <div className="bg-[#181818] border border-gray-800 rounded-xl p-5">
-                    
-                    <div className="flex items-center justify-between mb-4">
-  <h2 className="font-bold text-lg text-white">Comments ({selectedVideo._count?.comments ?? selectedVideo.comments.length})</h2>
-  <div className="flex items-center gap-2">
-    {commentBusy && <Loader2 className="w-4 h-4 text-red-500 animate-spin" />}
-    <select
-      value={commentSort}
-      onChange={(e) => setCommentSort(e.target.value)}
-      className="bg-[#121212] border border-gray-700 rounded px-2 py-1 text-xs text-gray-300"
-    >
-      <option value="newest">Newest</option>
-      <option value="top">Top</option>
-    </select>
-  </div>
-</div>
+      {/* Control bar: speed · PiP · theater · share · auto-next */}
+      <div className="flex flex-wrap items-center gap-2 -mt-1">
+        <select
+          value={playbackRate}
+          onChange={(e) => {
+            const r = Number(e.target.value);
+            setPlaybackRate(r);
+            const v = document.querySelector('video[data-watch-player="1"]');
+            if (v) v.playbackRate = r;
+          }}
+          className="bg-[#181818] border border-gray-700 rounded-lg px-2 py-1 text-xs text-gray-300"
+          title="Playback speed"
+        >
+          {[0.5, 0.75, 1, 1.25, 1.5, 1.75, 2].map(r => (
+            <option key={r} value={r}>{r}x</option>
+          ))}
+        </select>
 
-                    <form onSubmit={(e) => postComment(e, null)} className="flex gap-3 mb-6">
-                      <input value={commentText} onChange={(e) => setCommentText(e.target.value)} placeholder={user ? 'Add a public comment...' : 'Sign in to comment...'} className="flex-1 bg-transparent border-b border-gray-700 focus:border-red-500 outline-none px-2 py-1 text-gray-100" />
-                      <button type="submit" disabled={commentBusy} className="bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white px-4 py-1.5 rounded-full flex items-center gap-1 text-sm transition">
-                        <Send className="w-4 h-4" /> Post
-                      </button>
-                    </form>
+        <button
+          onClick={async () => {
+            const v = document.querySelector('video[data-watch-player="1"]');
+            if (!v) return;
+            try {
+              if (document.pictureInPictureElement) await document.exitPictureInPicture();
+              else await v.requestPictureInPicture();
+            } catch { /* PiP unsupported */ }
+          }}
+          className="bg-[#181818] hover:bg-[#272727] border border-gray-700 rounded-lg px-2 py-1 text-xs text-gray-300 flex items-center gap-1"
+          title="Picture in Picture"
+        >
+          <PlaySquare className="w-3.5 h-3.5" /> PiP
+        </button>
 
-                    <div className="space-y-5 max-h-[420px] overflow-y-auto pr-2 custom-scroll category-scroll">
-                        {sortedComments(selectedVideo.comments).map((c) => (
-                        <CommentThread
-  key={c.id}
-  comment={c}
-  depth={0}
-  replyTo={replyTo}
-  setReplyTo={setReplyTo}
-  replyText={replyText}
-  setReplyText={setReplyText}
-  onSubmitReply={(e, parentId) => postComment(e, parentId)}
-  requireAuth={requireAuth}
-  busy={commentBusy}
-  user={user}
-  onLike={likeComment}
-  onDelete={deleteComment}
-  onEdit={saveEditComment}
-  editingComment={editingComment}
-  setEditingComment={setEditingComment}
-/>
-                      ))}
-                    </div>
-                  </div>
-                </div>
+        <button
+          onClick={() => setTheater(t => !t)}
+          className={`border rounded-lg px-2 py-1 text-xs flex items-center gap-1 ${theater ? 'bg-red-600 border-red-600 text-white' : 'bg-[#181818] hover:bg-[#272727] border-gray-700 text-gray-300'}`}
+          title="Theater mode (T)"
+        >
+          <Film className="w-3.5 h-3.5" /> Theater
+        </button>
 
-                <div className="space-y-4 min-w-0">
-  {/* Up Next — hover-to-play thumbnails */}
-  <div>
-  <h3 className="font-bold text-white mb-2">Up Next on Soldout</h3>
-  <div className="space-y-2 max-h-[260px] overflow-y-auto pr-2 custom-scroll category-scroll">
-    {(related.length ? related : videos.filter(v => v.id !== selectedVideo.id)).map((v) => (
-      <div key={v.id} className="flex gap-2 items-center">
-        <div className="w-28 shrink-0">
-          <VideoCard video={v} onOpen={fetchSingleVideo} compact />
+        <button
+          onClick={() => shareVideo('copy')}
+          className="bg-[#181818] hover:bg-[#272727] border border-gray-700 rounded-lg px-2 py-1 text-xs text-gray-300 flex items-center gap-1"
+          title="Copy link"
+        >
+          <Search className="w-3.5 h-3.5" /> Copy link
+        </button>
+
+        <button
+          onClick={() => shareVideo('whatsapp')}
+          className="bg-green-900/50 hover:bg-green-900 border border-green-800 rounded-lg px-2 py-1 text-xs text-green-300"
+          title="Share on WhatsApp"
+        >
+          WhatsApp
+        </button>
+
+        <button
+          onClick={() => shareVideo('x')}
+          className="bg-[#181818] hover:bg-[#272727] border border-gray-700 rounded-lg px-2 py-1 text-xs text-gray-300"
+          title="Share on X"
+        >
+          X
+        </button>
+
+        <label className="ml-auto flex items-center gap-1 text-xs text-gray-400 cursor-pointer select-none">
+          <input
+            type="checkbox"
+            checked={autoNext}
+            onChange={(e) => setAutoNext(e.target.checked)}
+          />
+          Auto-play next
+        </label>
+      </div>
+
+      {/* Title + like */}
+      <div className="flex items-start justify-between gap-3">
+        <h1 className="text-lg sm:text-xl font-bold text-white break-words">{selectedVideo.title}</h1>
+        <button
+          onClick={toggleLike}
+          className={`flex items-center gap-1 px-3 py-1.5 rounded-full text-sm transition shrink-0 ${selectedVideo.likedByMe ? 'bg-red-600 text-white' : 'bg-[#272727] text-gray-200 hover:bg-gray-700'}`}
+        >
+          <ThumbsUp className="w-4 h-4" /> {selectedVideo._count?.likes || 0}
+        </button>
+      </div>
+
+      {/* Report + categories + views */}
+      <div className="flex items-center gap-3">
+        <button
+          onClick={async () => {
+            const reason = prompt('Why are you reporting this video?');
+            if (!reason) return;
+            beginBar();
+            try {
+              const res = await fetch(`${API}/reports`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', ...authHeaders() },
+                body: JSON.stringify({ targetType: 'VIDEO', targetId: selectedVideo.id, reason })
+              });
+              const json = await res.json();
+              if (!res.ok) throw new Error(json.error);
+              setInfo('Report submitted. Thank you!');
+            } catch (e) { setError('Report failed: ' + e.message); }
+            finally { endBar(); }
+          }}
+          className="text-xs text-gray-400 hover:text-amber-400 flex items-center gap-1"
+        >
+          <Flag className="w-3 h-3" /> Report video
+        </button>
+      </div>
+
+      {selectedVideo.categories?.length > 0 && (
+        <div className="flex flex-wrap gap-2">
+          {selectedVideo.categories.map(({ category }) => (
+            <button
+              key={category.id}
+              onClick={() => { selectCategory(category.slug); goTo('home'); }}
+              className="text-xs px-2 py-1 rounded-full bg-[#272727] hover:bg-gray-700 text-gray-300 transition flex items-center gap-1"
+            >
+              <Tag className="w-3 h-3" /> {category.name}
+            </button>
+          ))}
         </div>
-        <div className="min-w-0 flex-1 cursor-pointer" onClick={() => fetchSingleVideo(v.id)}>
-          <p className="text-xs font-semibold line-clamp-2 text-gray-100">{v.title}</p>
-          <p className="text-[11px] text-gray-400">{formatViews(v.views)} views</p>
+      )}
+      <p className="text-xs text-gray-400">{formatViews(selectedVideo.views)} views</p>
+
+      {/* Comments */}
+      <div className="bg-[#181818] border border-gray-800 rounded-xl p-5">
+        <div className="flex items-center justify-between mb-4">
+          <h2 className="font-bold text-lg text-white">Comments ({selectedVideo._count?.comments ?? selectedVideo.comments.length})</h2>
+          <div className="flex items-center gap-2">
+            {commentBusy && <Loader2 className="w-4 h-4 text-red-500 animate-spin" />}
+            <select
+              value={commentSort}
+              onChange={(e) => setCommentSort(e.target.value)}
+              className="bg-[#121212] border border-gray-700 rounded px-2 py-1 text-xs text-gray-300"
+            >
+              <option value="newest">Newest</option>
+              <option value="top">Top</option>
+            </select>
+          </div>
+        </div>
+
+        <form onSubmit={(e) => postComment(e, null)} className="flex gap-3 mb-6">
+          <input
+            value={commentText}
+            onChange={(e) => setCommentText(e.target.value)}
+            placeholder={user ? 'Add a public comment...' : 'Sign in to comment...'}
+            className="flex-1 bg-transparent border-b border-gray-700 focus:border-red-500 outline-none px-2 py-1 text-gray-100"
+          />
+          <button type="submit" disabled={commentBusy} className="bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white px-4 py-1.5 rounded-full flex items-center gap-1 text-sm transition">
+            <Send className="w-4 h-4" /> Post
+          </button>
+        </form>
+
+        <div className="space-y-5 max-h-[420px] overflow-y-auto pr-2 custom-scroll category-scroll">
+          {sortedComments(selectedVideo.comments).map((c) => (
+            <CommentThread
+              key={c.id}
+              comment={c}
+              depth={0}
+              replyTo={replyTo}
+              setReplyTo={setReplyTo}
+              replyText={replyText}
+              setReplyText={setReplyText}
+              onSubmitReply={(e, parentId) => postComment(e, parentId)}
+              requireAuth={requireAuth}
+              busy={commentBusy}
+              user={user}
+              onLike={likeComment}
+              onDelete={deleteComment}
+              onEdit={saveEditComment}
+              editingComment={editingComment}
+              setEditingComment={setEditingComment}
+              onOpenProfile={fetchPublicProfile}
+            />
+          ))}
         </div>
       </div>
-    ))}
-  </div>
-</div>
+    </div>
 
-  {/* Tabbed Synopsis / Soundtracks / Trivia */}
-  <VideoInfoTabs
-    selectedVideo={selectedVideo}
-    user={user}
-    triviaAnswer={triviaAnswer}
-    voteTrivia={voteTrivia}
-    newTrivia={newTrivia}
-    setNewTrivia={setNewTrivia}
-    submitTrivia={submitTrivia}
-    newTrack={newTrack}
-    setNewTrack={setNewTrack}
-    addSoundtrack={addSoundtrack}
-    removeSoundtrack={removeSoundtrack}
-  />
-</div>
-</div>
+    {/* RIGHT column (in theater mode, this goes below the video + comments) */}
+    <div className={theater ? 'grid grid-cols-1 lg:grid-cols-2 gap-4 min-w-0' : 'space-y-4 min-w-0'}>
+      {/* Up Next */}
+      <div>
+        <h3 className="font-bold text-white mb-2">Up Next on Soldout</h3>
+        <div className="space-y-2 max-h-[260px] overflow-y-auto pr-2 custom-scroll category-scroll">
+          {(related.length ? related : videos.filter(v => v.id !== selectedVideo.id))
+            .slice(0, relatedLimit)
+            .map((v) => (
+              <div key={v.id} className="flex gap-2 items-center">
+                <div className="w-28 shrink-0">
+                  <VideoCard video={v} onOpen={fetchSingleVideo} compact />
+                </div>
+                <div className="min-w-0 flex-1 cursor-pointer" onClick={() => fetchSingleVideo(v.id)}>
+                  <p className="text-xs font-semibold line-clamp-2 text-gray-100">{v.title}</p>
+                  <p className="text-[11px] text-gray-400">{formatViews(v.views)} views</p>
+                </div>
+              </div>
+            ))}
+        </div>
+
+        {(related.length || videos.length) > relatedLimit && (
+          <button
+            onClick={() => setRelatedLimit(l => l + 6)}
+            className="mt-2 w-full text-xs text-gray-400 hover:text-gray-200 py-1 rounded-lg bg-[#181818] hover:bg-[#272727] border border-gray-800"
+          >
+            Show more
+          </button>
+        )}
+      </div>
+
+      {/* Tabs */}
+      <VideoInfoTabs
+        selectedVideo={selectedVideo}
+        user={user}
+        triviaAnswer={triviaAnswer}
+        voteTrivia={voteTrivia}
+        newTrivia={newTrivia}
+        setNewTrivia={setNewTrivia}
+        submitTrivia={submitTrivia}
+        newTrack={newTrack}
+        setNewTrack={setNewTrack}
+        addSoundtrack={addSoundtrack}
+        removeSoundtrack={removeSoundtrack}
+      />
+    </div>
+  </div>
 )}{page === 'search' && searchResults && (
   <div className="animate-fadein">
     <h1 className="text-xl font-bold text-white mb-3">
