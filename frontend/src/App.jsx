@@ -883,8 +883,7 @@ const sortedComments = (list) => {
   onClick={() => setMobileNavOpen(true)}
   className="w-6 h-6 cursor-pointer text-gray-300 md:hidden"
 />
-          <div onClick={() => goTo('home')} className="shrink-0">
-    <SoldoutLogo />
+          <div onClick={() => goTo('home')}><SoldoutLogo /></div>
   </div>
         <div className="hidden md:flex items-center w-1/3">
   <input
