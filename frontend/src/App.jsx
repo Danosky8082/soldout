@@ -443,7 +443,136 @@ function ShortsFeed({ shorts, onOpen, onLike, user, requireAuth, onRefresh }) {
   );
 }
 
+function ShortsRail({ shorts, onOpen, onOpenFeed }) {
+  if (!shorts.length) return null;
+  return (
+    <div className="mb-6">
+      <div className="flex items-center justify-between mb-3">
+        <div className="flex items-center gap-2">
+          <div className="w-7 h-7 rounded-lg bg-gradient-to-tr from-red-600 to-amber-500 flex items-center justify-center">
+            <PlaySquare className="w-4 h-4 text-white" />
+          </div>
+          <h3 className="text-base font-bold text-white">Shorts</h3>
+        </div>
+        <button
+          onClick={onOpenFeed}
+          className="text-xs font-semibold text-gray-300 hover:text-white bg-[#181818] hover:bg-[#272727] border border-gray-800 rounded-full px-3 py-1.5 transition flex items-center gap-1"
+        >
+          View all <span className="text-red-400">→</span>
+        </button>
+      </div>
 
+      <div className="relative">
+        <div className="pointer-events-none absolute left-0 top-0 bottom-2 w-6 bg-gradient-to-r from-[#0f0f0f] to-transparent z-10" />
+        <div className="pointer-events-none absolute right-0 top-0 bottom-2 w-6 bg-gradient-to-l from-[#0f0f0f] to-transparent z-10" />
+
+        <div className="flex gap-3 overflow-x-auto pb-2 snap-x category-scroll">
+          {shorts.map(v => (
+            <ShortsRailCard key={v.id} video={v} onOpen={onOpen} />
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ShortsRailCard({ video, onOpen }) {
+  const videoRef = useRef(null);
+  const [hovering, setHovering] = useState(false);
+  const [muted, setMuted] = useState(true);
+
+  const handleEnter = () => {
+    setHovering(true);
+    const v = videoRef.current;
+    if (!v) return;
+    v.muted = true; setMuted(true);
+    try { v.currentTime = 0; } catch {}
+    v.play().catch(() => {});
+  };
+  const handleLeave = () => {
+    setHovering(false);
+    const v = videoRef.current;
+    if (v) { v.pause(); try { v.currentTime = 0; } catch {} }
+  };
+  const toggleSound = (e) => {
+    e.stopPropagation();
+    const v = videoRef.current;
+    if (!v) return;
+    v.muted = !v.muted;
+    setMuted(v.muted);
+    if (v.paused) v.play().catch(() => {});
+  };
+
+  return (
+    <div
+      onClick={() => onOpen(video.id)}
+      onMouseEnter={handleEnter}
+      onMouseLeave={handleLeave}
+      className="snap-start shrink-0 w-[150px] sm:w-[170px] cursor-pointer group"
+    >
+      <div className="relative rounded-xl overflow-hidden bg-black aspect-[9/16] shadow-lg group-hover:shadow-red-900/30 group-hover:scale-[1.02] transition-all duration-200">
+        <img
+          src={video.thumbnailUrl}
+          alt={video.title}
+          className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-300 ${hovering ? 'opacity-0' : 'opacity-100'}`}
+        />
+        <video
+          ref={videoRef}
+          src={video.videoUrl}
+          poster={video.thumbnailUrl}
+          muted={muted}
+          loop
+          playsInline
+          preload="metadata"
+          className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-300 ${hovering ? 'opacity-100' : 'opacity-0'}`}
+        />
+
+        <div className="absolute bottom-0 left-0 right-0 h-20 bg-gradient-to-t from-black/90 via-black/40 to-transparent" />
+
+        <span className="absolute top-2 right-2 bg-black/70 backdrop-blur text-white text-[10px] px-1.5 py-0.5 rounded font-semibold">
+          {video.duration}
+        </span>
+
+        <span className="absolute top-2 left-2 bg-black/70 backdrop-blur text-white text-[10px] px-1.5 py-0.5 rounded flex items-center gap-1">
+          <ThumbsUp className="w-2.5 h-2.5" /> {video._count?.likes || 0}
+        </span>
+
+        {hovering && (
+          <button
+            onClick={toggleSound}
+            className="absolute bottom-2 right-2 bg-black/70 hover:bg-black text-white p-1.5 rounded-full z-10"
+            title={muted ? 'Unmute' : 'Mute'}
+          >
+            {muted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+          </button>
+        )}
+
+        <div className="absolute bottom-0 left-0 right-0 p-2 z-10">
+          <p className="text-[11px] font-bold text-white line-clamp-2 leading-tight">{video.title}</p>
+          <p className="text-[10px] text-gray-300 mt-0.5 truncate">@{video.user?.name || 'creator'}</p>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function EmptyState({ icon, title, subtitle, action }) {
+  return (
+    <div className="flex flex-col items-center justify-center py-16 text-center">
+      <div className="text-gray-700 mb-4">{icon}</div>
+      <p className="text-gray-300 text-base font-semibold mb-1">{title}</p>
+      {subtitle && <p className="text-gray-500 text-xs max-w-md mb-4">{subtitle}</p>}
+      {action && (
+        <button
+          onClick={action.onClick}
+          className="bg-red-600 hover:bg-red-700 text-white text-sm px-4 py-2 rounded-full font-semibold transition"
+        >
+          {action.label}
+        </button>
+      )}
+    </div>
+  );
+}
 
 function highlightText(text, query) {
   if (!query || !text) return text;
@@ -526,6 +655,10 @@ const [viewedIds, setViewedIds] = useState(() => new Set());
   const [commentBusy, setCommentBusy] = useState(false);
   const [pageKey, setPageKey] = useState(0);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [likePulse, setLikePulse] = useState(false);
+  setLikePulse(true);
+    setTimeout(() => setLikePulse(false), 400);
+  const [showScrollTop, setShowScrollTop] = useState(false);
 
   const beginBar = () => setBarLoading(c => c + 1);
   const endBar = () => setBarLoading(c => Math.max(0, c - 1));
@@ -836,8 +969,10 @@ if (window.location.pathname.startsWith('/u/')) {
 }
 
     
-  fetchCategories();
-  fetchVideosFiltered('all', 'newest');
+    fetchCategories();
+    fetchVideosFiltered('all', 'newest');
+    fetchShorts();
+    
   const savedUser = localStorage.getItem('soldout_user');
   if (savedUser) {
     const parsed = JSON.parse(savedUser);
@@ -904,6 +1039,12 @@ useEffect(() => {
   window.addEventListener('keydown', handler);
   return () => window.removeEventListener('keydown', handler);
 }, [page]);
+
+    useEffect(() => {
+    const onScroll = () => setShowScrollTop(window.scrollY > 400);
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
 
   const saveProgress = async (videoId, progressSec, durationSec = 0) => {
   if (!user) return null;
@@ -1305,21 +1446,22 @@ const sortedComments = (list) => {
 };
 
   const toggleLike = async () => {
-    if (!requireAuth('like videos')) return;
-    beginBar();
-    try {
-      const res = await apiFetch(`/videos/${selectedVideo.id}/like`, { method: 'POST', headers: authHeaders() });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error);
-      // local toggle
-      setSelectedVideo(prev => ({
-        ...prev,
-        likedByMe: json.liked,
-        _count: { ...prev._count, likes: (prev._count?.likes || 0) + (json.liked ? 1 : -1) }
-      }));
-    } catch (e) { setError(e.message); }
-    finally { endBar(); }
-  };
+  if (!requireAuth('like videos')) return;
+  beginBar();
+  try {
+    const res = await apiFetch(`/videos/${selectedVideo.id}/like`, { method: 'POST', headers: authHeaders() });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.error);
+    setSelectedVideo(prev => ({
+      ...prev,
+      likedByMe: json.liked,
+      _count: { ...prev._count, likes: (prev._count?.likes || 0) + (json.liked ? 1 : -1) }
+    }));
+    setLikePulse(true);
+    setTimeout(() => setLikePulse(false), 400);
+  } catch (e) { setError(e.message); }
+  finally { endBar(); }
+};
 
   const voteTrivia = async (triviaId, idx) => {
     if (!requireAuth('vote on trivia')) return;
@@ -1676,97 +1818,105 @@ const sortedComments = (list) => {
           )}
         </aside>
 
-        <main className="flex-1 min-w-0 p-3 sm:p-4 md:p-6 max-w-[1400px] mx-auto w-full overflow-x-hidden">
+        <main className="flex-1 min-w-0 p-3 sm:p-4 md:p-6 max-w-[1400px] mx-auto w-full overflow-x-hidden pb-20 md:pb-6">
           <FadeIn keyId={pageKey}>
             {page === 'home' && (
-              <>
-                <div className="flex items-center gap-2 overflow-x-auto pb-4 category-scroll">
-  <button
-  onClick={() => selectCategory('all')}
-  className={`px-3 py-1.5 rounded-lg text-sm font-medium whitespace-nowrap transition ${activeCategory === 'all' ? 'bg-white text-black' : 'bg-[#272727] text-gray-300 hover:bg-gray-700'}`}
->
-  All
-</button>
+  <>
+    {/* Category pills */}
+    <div className="flex items-center gap-2 overflow-x-auto pb-4 category-scroll">
+      <button
+        onClick={() => selectCategory('all')}
+        className={`px-3 py-1.5 rounded-lg text-sm font-medium whitespace-nowrap transition ${activeCategory === 'all' ? 'bg-white text-black' : 'bg-[#272727] text-gray-300 hover:bg-gray-700'}`}
+      >
+        All
+      </button>
 
-{/* Shorts quick filter */}
-<button
-  onClick={() => { setActiveCategory('shorts'); fetchVideosFiltered('shorts', sortBy); }}
-  className={`px-3 py-1.5 rounded-lg text-sm font-medium whitespace-nowrap transition ${activeCategory === 'shorts' ? 'bg-white text-black' : 'bg-[#272727] text-gray-300 hover:bg-gray-700'}`}
->
-  Shorts
-</button>
+      {categories.filter(c => c.slug !== 'shorts').slice(0, 12).map(c => (
+        <button
+          key={c.id}
+          onClick={() => selectCategory(c.slug)}
+          className={`px-3 py-1.5 rounded-lg text-sm font-medium whitespace-nowrap transition ${activeCategory === c.slug ? 'bg-white text-black' : 'bg-[#272727] text-gray-300 hover:bg-gray-700'}`}
+        >
+          {c.name}
+        </button>
+      ))}
 
-{categories.slice(0, 12).map(c => (
-  <button
-    key={c.id}
-    onClick={() => selectCategory(c.slug)}
-    className={`px-3 py-1.5 rounded-lg text-sm font-medium whitespace-nowrap transition ${activeCategory === c.slug ? 'bg-white text-black' : 'bg-[#272727] text-gray-300 hover:bg-gray-700'}`}
-  >
-    {c.name}
-  </button>
-))}
+      {categories.filter(c => c.slug !== 'shorts').length > 12 && (
+        <select
+          value={categories.some(c => c.slug === activeCategory) && !categories.slice(0, 12).some(c => c.slug === activeCategory) ? activeCategory : ''}
+          onChange={(e) => e.target.value && selectCategory(e.target.value)}
+          className="bg-[#272727] border border-gray-700 rounded-lg px-2 py-1.5 text-xs text-gray-300"
+        >
+          <option value="">More ▾</option>
+          {categories.filter(c => c.slug !== 'shorts').slice(12).map(c => (
+            <option key={c.id} value={c.slug}>{c.name}</option>
+          ))}
+        </select>
+      )}
 
-{categories.length > 12 && (
-  <select
-    value={categories.some(c => c.slug === activeCategory) && !categories.slice(0, 12).some(c => c.slug === activeCategory) ? activeCategory : ''}
-    onChange={(e) => e.target.value && selectCategory(e.target.value)}
-    className="bg-[#272727] border border-gray-700 rounded-lg px-2 py-1.5 text-xs text-gray-300"
-  >
-    <option value="">More ▾</option>
-    {categories.slice(12).map(c => (
-      <option key={c.id} value={c.slug}>{c.name}</option>
-    ))}
-  </select>
-)}
-  <div className="ml-auto flex items-center gap-2 shrink-0">
-  <select
-    value={sortBy}
-      onChange={(e) => { setSortBy(e.target.value); fetchVideosFiltered(activeCategory, e.target.value); }}
-      className="bg-[#181818] border border-gray-700 rounded-lg px-2 py-1.5 text-xs text-gray-300"
-    >
-      <option value="newest">Newest</option>
-      <option value="views">Most Viewed</option>
-      <option value="oldest">Oldest</option>
-    </select>
-  </div>
-</div>
-
-{user && continueWatching.length > 0 && (
-  <div className="mb-6">
-    <div className="flex items-center gap-2 mb-2">
-      <Clock className="w-4 h-4 text-red-500" />
-      <h3 className="text-sm font-bold text-white">Continue Watching</h3>
+      <div className="ml-auto flex items-center gap-2 shrink-0">
+        <select
+          value={sortBy}
+          onChange={(e) => { setSortBy(e.target.value); fetchVideosFiltered(activeCategory, e.target.value); }}
+          className="bg-[#181818] border border-gray-700 rounded-lg px-2 py-1.5 text-xs text-gray-300"
+        >
+          <option value="newest">Newest</option>
+          <option value="views">Most Viewed</option>
+          <option value="oldest">Oldest</option>
+        </select>
+      </div>
     </div>
-    <div className="flex gap-4 overflow-x-auto pb-2 category-scroll">
-      {continueWatching.map(v => {
-        const pct = Math.min(100, Math.round((v.progressSec || 0) * 100 / 60)); // rough % for 1 min default; better compute below
-        return (
-          <div key={v.id} onClick={() => fetchSingleVideo(v.id)} className="w-56 shrink-0 cursor-pointer group">
-            <div className="relative rounded-xl overflow-hidden aspect-video bg-black">
-              <img src={v.thumbnailUrl} alt={v.title} className="w-full h-full object-cover" />
-              <div className="absolute bottom-0 left-0 right-0 h-1 bg-black/60">
-                <div className="h-full bg-red-600" style={{ width: `${Math.min(100, (v.progressSec / 600) * 100)}%` }} />
+
+    {/* Shorts rail */}
+    <ShortsRail
+      shorts={shorts}
+      onOpen={(id) => fetchSingleVideo(id)}
+      onOpenFeed={() => { goTo('shorts'); if (!shorts.length) fetchShorts(); }}
+    />
+
+    {/* Continue Watching */}
+    {user && continueWatching.length > 0 && (
+      <div className="mb-6">
+        <div className="flex items-center gap-2 mb-2">
+          <Clock className="w-4 h-4 text-red-500" />
+          <h3 className="text-sm font-bold text-white">Continue Watching</h3>
+        </div>
+        <div className="flex gap-4 overflow-x-auto pb-2 category-scroll">
+          {continueWatching.map(v => (
+            <div key={v.id} onClick={() => fetchSingleVideo(v.id)} className="w-56 shrink-0 cursor-pointer group">
+              <div className="relative rounded-xl overflow-hidden aspect-video bg-black">
+                <img src={v.thumbnailUrl} alt={v.title} className="w-full h-full object-cover" />
+                <div className="absolute bottom-0 left-0 right-0 h-1 bg-black/60">
+                  <div className="h-full bg-red-600" style={{ width: `${Math.min(100, (v.progressSec / 600) * 100)}%` }} />
+                </div>
+                <span className="absolute bottom-2 right-2 bg-black/80 text-white text-[10px] px-1.5 py-0.5 rounded flex items-center gap-1">
+                  <RotateCcw className="w-3 h-3" /> {formatTime(v.progressSec)}
+                </span>
               </div>
-              <span className="absolute bottom-2 right-2 bg-black/80 text-white text-[10px] px-1.5 py-0.5 rounded flex items-center gap-1">
-                <RotateCcw className="w-3 h-3" /> {formatTime(v.progressSec)}
-              </span>
+              <p className="text-xs font-semibold mt-1 line-clamp-2 text-gray-100">{v.title}</p>
             </div>
-            <p className="text-xs font-semibold mt-1 line-clamp-2 text-gray-100">{v.title}</p>
-          </div>
-        );
-      })}
-    </div>
-  </div>
+          ))}
+        </div>
+      </div>
+    )}
+
+    {/* Videos grid */}
+    {videos.length === 0 ? (
+      <EmptyState
+        icon={<Film className="w-12 h-12" />}
+        title="No videos here yet"
+        subtitle={activeCategory === 'all'
+          ? "Sign in and upload the first video — it will appear after admin approval."
+          : `Nothing in "${activeCategory}" yet. Try another category or upload one.`}
+        action={user ? { label: 'Upload a video', onClick: () => goTo('upload') } : undefined}
+      />
+    ) : (
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+        {videos.map(v => <VideoCard key={v.id} video={v} onOpen={fetchSingleVideo} />)}
+      </div>
+    )}
+  </>
 )}
-                {videos.length === 0 ? (
-                  <p className="text-gray-400">No approved videos yet. Sign in and upload one — it will appear after admin approval.</p>
-                ) : (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-                    {videos.map((v) => <VideoCard key={v.id} video={v} onOpen={fetchSingleVideo} />)}
-                  </div>
-                )}
-              </>
-            )}
 
 {page === 'shorts' && (
   <div className="-mx-3 sm:-mx-4 md:-mx-6">
@@ -1895,15 +2045,22 @@ const sortedComments = (list) => {
         </label>
       </div>
 
+      <div className="text-[10px] text-gray-600 mt-1 hidden sm:block">
+  <span className="bg-[#181818] border border-gray-800 rounded px-1.5 py-0.5 mr-1">Space</span> play
+  <span className="bg-[#181818] border border-gray-800 rounded px-1.5 py-0.5 mx-1 ml-3">F</span> fullscreen
+  <span className="bg-[#181818] border border-gray-800 rounded px-1.5 py-0.5 mx-1 ml-3">M</span> mute
+  <span className="bg-[#181818] border border-gray-800 rounded px-1.5 py-0.5 mx-1 ml-3">T</span> theater
+</div>
+
       {/* Title + like */}
       <div className="flex items-start justify-between gap-3">
         <h1 className="text-lg sm:text-xl font-bold text-white break-words">{selectedVideo.title}</h1>
-        <button
-          onClick={toggleLike}
-          className={`flex items-center gap-1 px-3 py-1.5 rounded-full text-sm transition shrink-0 ${selectedVideo.likedByMe ? 'bg-red-600 text-white' : 'bg-[#272727] text-gray-200 hover:bg-gray-700'}`}
-        >
-          <ThumbsUp className="w-4 h-4" /> {selectedVideo._count?.likes || 0}
-        </button>
+       <button
+  onClick={toggleLike}
+  className={`flex items-center gap-1 px-3 py-1.5 rounded-full text-sm transition shrink-0 ${selectedVideo.likedByMe ? 'bg-red-600 text-white' : 'bg-[#272727] text-gray-200 hover:bg-gray-700'} ${likePulse ? 'like-pop' : ''}`}
+>
+  <ThumbsUp className={`w-4 h-4 ${likePulse ? 'like-heart' : ''}`} /> {selectedVideo._count?.likes || 0}
+</button>
       </div>
 
       {/* Report + categories + views */}
@@ -2879,6 +3036,52 @@ const sortedComments = (list) => {
   />
 )}
 
+      {/* Mobile bottom nav */}
+<div className="fixed bottom-0 left-0 right-0 z-40 bg-[#181818] border-t border-gray-800 md:hidden">
+  <div className="grid grid-cols-5 text-[10px]">
+    <button onClick={() => goTo('home')} className={`flex flex-col items-center py-2 ${page === 'home' ? 'text-red-500' : 'text-gray-400'}`}>
+      <Home className="w-5 h-5" />
+      Home
+    </button>
+    <button onClick={() => { goTo('shorts'); if (!shorts.length) fetchShorts(); }} className={`flex flex-col items-center py-2 ${page === 'shorts' ? 'text-red-500' : 'text-gray-400'}`}>
+      <PlaySquare className="w-5 h-5" />
+      Shorts
+    </button>
+    <button onClick={() => goTo('upload')} className={`flex flex-col items-center py-2 ${page === 'upload' ? 'text-red-500' : 'text-gray-400'}`}>
+      <div className="w-8 h-8 rounded-full bg-red-600 flex items-center justify-center -mt-1">
+        <Plus className="w-5 h-5 text-white" />
+      </div>
+    </button>
+    <button onClick={() => { setNotifOpen(o => !o); if (!notifOpen) fetchNotifications(); }} className="flex flex-col items-center py-2 text-gray-400 relative">
+      <Bell className="w-5 h-5" />
+      {unreadCount > 0 && (
+        <span className="absolute top-1 right-3 bg-red-600 text-white text-[8px] font-bold rounded-full px-1 min-w-[14px]">
+          {unreadCount > 9 ? '9+' : unreadCount}
+        </span>
+      )}
+      Alerts
+    </button>
+    <button
+      onClick={() => user ? goTo('profile') : goTo('auth')}
+      className={`flex flex-col items-center py-2 ${page === 'profile' ? 'text-red-500' : 'text-gray-400'}`}
+    >
+      {user ? <Avatar name={user.name} url={user.avatarUrl} size={20} /> : <LogIn className="w-5 h-5" />}
+      {user ? 'Profile' : 'Sign in'}
+    </button>
+  </div>
+</div>
+
+{/* Scroll-to-top button */}
+{showScrollTop && (
+  <button
+    onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+    className="fixed bottom-20 md:bottom-6 right-4 z-40 bg-[#181818] hover:bg-[#272727] border border-gray-800 text-white p-3 rounded-full shadow-lg transition"
+    title="Back to top"
+  >
+    <ArrowUpDown className="w-4 h-4 rotate-180" />
+  </button>
+)}
+
       <style>{`
         @keyframes progress { 0% { width: 0%; } 50% { width: 75%; } 100% { width: 100%; } }
         .animate-progress { animation: progress 0.8s ease-in-out infinite; }
@@ -2926,10 +3129,24 @@ const sortedComments = (list) => {
 }
 
 img, video { max-width: 100%; height: auto; }
+@keyframes likePop {
+  0% { transform: scale(1); }
+  40% { transform: scale(1.35); }
+  100% { transform: scale(1); }
+}
+.like-pop { animation: likePop 0.4s ease; }
+@keyframes likeHeart {
+  0% { transform: scale(1); }
+  50% { transform: scale(1.4) rotate(-12deg); }
+  100% { transform: scale(1); }
+}
+.like-heart { animation: likeHeart 0.4s ease; }
       `}</style>
     </div>
   );
 }
+
+
 
 function SidebarBtn({ icon, label, active, onClick }) {
   return (

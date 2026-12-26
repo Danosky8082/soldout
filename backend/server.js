@@ -307,14 +307,17 @@ app.get('/api/auth/me', authRequired, async (req, res) => {
 // ---------- PUBLIC VIDEOS ----------
 app.get('/api/videos', async (req, res) => {
   try {
-    const { category, q, sort, limit = 24, cursor } = req.query;
+    const { category, q, sort, limit = 24, cursor, includeShorts } = req.query;
 
     const where = { status: 'APPROVED' };
 
+    // Exclude Shorts by default (Shorts have their own rail + feed)
+    if (includeShorts !== '1') {
+      where.NOT = { categories: { some: { category: { slug: 'shorts' } } } };
+    }
+
     if (category && category !== 'all') {
-      where.categories = {
-        some: { category: { slug: category.toLowerCase() } }
-      };
+      where.categories = { some: { category: { slug: category.toLowerCase() } } };
     }
 
     if (q && q.trim()) {
