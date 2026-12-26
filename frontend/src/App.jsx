@@ -443,6 +443,22 @@ function ShortsFeed({ shorts, onOpen, onLike, user, requireAuth, onRefresh }) {
   );
 }
 
+// Auto-load search if ?q= is in URL
+const urlQ = new URLSearchParams(window.location.search).get('q');
+if (urlQ) {
+  setTimeout(() => runSearch(urlQ), 100);
+}
+
+function highlightText(text, query) {
+  if (!query || !text) return text;
+  const parts = text.split(new RegExp(`(${query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})`, 'gi'));
+  return parts.map((p, i) =>
+    p.toLowerCase() === query.toLowerCase()
+      ? <mark key={i} className="bg-amber-500/30 text-amber-200 rounded px-0.5">{p}</mark>
+      : <span key={i}>{p}</span>
+  );
+}
+
 export default function App() {
   const [page, setPage] = useState('home');
   const [videos, setVideos] = useState([]);
@@ -520,6 +536,35 @@ const [newPassword, setNewPassword] = useState('');
 const [changePw, setChangePw] = useState({ current: '', next: '' });
 const [changePwBusy, setChangePwBusy] = useState(false);
 const [forgotEmail, setForgotEmail] = useState('');
+
+  const [searchSuggestions, setSearchSuggestions] = useState({ videos: [], soundtracks: [], creators: [] });
+const [showSuggestions, setShowSuggestions] = useState(false);
+const [recentSearches, setRecentSearches] = useState(() => {
+  try { return JSON.parse(localStorage.getItem('soldout_recent_searches') || '[]'); }
+  catch { return []; }
+});
+const [searchFilters, setSearchFilters] = useState({
+  category: '', dateRange: 'all', durationMin: '', durationMax: '', minViews: '', sort: 'relevance'
+});
+
+  const suggestTimer = useRef(null);
+const handleSearchInput = (val) => {
+  setSearchQuery(val);
+  clearTimeout(suggestTimer.current);
+  if (!val || val.trim().length < 2) {
+    setShowSuggestions(false);
+    setSearchSuggestions({ videos: [], soundtracks: [], creators: [] });
+    return;
+  }
+  suggestTimer.current = setTimeout(async () => {
+    try {
+      const res = await fetch(`${API}/search/suggest?q=${encodeURIComponent(val.trim())}`);
+      const data = await res.json();
+      setSearchSuggestions(data);
+      setShowSuggestions(true);
+    } catch {}
+  }, 200);
+};
 
   const fetchVideos = async () => {
     beginBar();
@@ -908,16 +953,39 @@ const requireAuth = (action) => {
   return true;
 };
 
-const runSearch = async (q) => {
-  const term = q.trim();
+const runSearch = async (q, opts = {}) => {
+  const term = (q || '').trim();
   if (!term) return;
   beginBar();
   try {
-    const res = await fetch(`${API}/search?q=${encodeURIComponent(term)}`);
+    const params = new URLSearchParams({ q: term });
+    const f = { ...searchFilters, ...(opts.filters || {}) };
+    if (f.category) params.set('category', f.category);
+    if (f.dateRange && f.dateRange !== 'all') params.set('dateRange', f.dateRange);
+    if (f.durationMin) params.set('durationMin', f.durationMin);
+    if (f.durationMax) params.set('durationMax', f.durationMax);
+    if (f.minViews) params.set('minViews', f.minViews);
+    if (f.sort) params.set('sort', f.sort);
+
+    const res = await fetch(`${API}/search?${params.toString()}`);
     const data = await res.json();
     setSearchResults(data);
     setSearchQuery(term);
     setSearchTab('videos');
+    setShowSuggestions(false);
+
+    // Save to recent searches
+    const next = [term, ...recentSearches.filter(x => x !== term)].slice(0, 5);
+    setRecentSearches(next);
+    try { localStorage.setItem('soldout_recent_searches', JSON.stringify(next)); } catch {}
+
+    // Update URL query
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.set('q', term);
+      window.history.replaceState({}, '', url.pathname + '?' + url.searchParams.toString());
+    } catch {}
+
     goTo('search');
   } catch (e) { setError(e.message); }
   finally { endBar(); }
@@ -1231,20 +1299,89 @@ const sortedComments = (list) => {
 />
           <div onClick={() => goTo('home')}><SoldoutLogo /></div>
   </div>
-        <div className="hidden md:flex items-center w-1/3">
-  <input
-    value={searchQuery}
-    onChange={(e) => setSearchQuery(e.target.value)}
-    onKeyDown={(e) => { if (e.key === 'Enter') runSearch(searchQuery); }}
-    placeholder="Search videos, soundtracks..."
-    className="w-full bg-[#121212] border border-gray-700 rounded-l-full px-4 py-1.5 text-gray-200 focus:outline-none focus:ring-2 focus:ring-red-500"
-  />
-  <button
-    onClick={() => runSearch(searchQuery)}
-    className="bg-[#272727] border border-l-0 border-gray-700 rounded-r-full px-5 py-1.5 text-gray-200"
-  >
-    <Search className="w-4 h-4" />
-  </button>
+        <div className="hidden md:flex items-center w-1/3 relative">
+  <div className="flex w-full">
+    <input
+      value={searchQuery}
+      onChange={(e) => handleSearchInput(e.target.value)}
+      onFocus={() => { if (searchQuery.trim().length >= 2) setShowSuggestions(true); }}
+      onBlur={() => setTimeout(() => setShowSuggestions(false), 150)}
+      onKeyDown={(e) => { if (e.key === 'Enter') { runSearch(searchQuery); } }}
+      placeholder="Search videos, soundtracks..."
+      className="w-full bg-[#121212] border border-gray-700 rounded-l-full px-4 py-1.5 text-gray-200 focus:outline-none focus:ring-2 focus:ring-red-500"
+    />
+    <button
+      onClick={() => runSearch(searchQuery)}
+      className="bg-[#272727] border border-l-0 border-gray-700 rounded-r-full px-5 py-1.5 text-gray-200"
+    >
+      <Search className="w-4 h-4" />
+    </button>
+  </div>
+
+  {/* Suggestions dropdown */}
+  {showSuggestions && (
+    <div className="absolute top-full left-0 right-0 mt-1 bg-[#181818] border border-gray-800 rounded-xl shadow-2xl max-h-[400px] overflow-y-auto custom-scroll category-scroll z-50">
+      {searchSuggestions.videos.length > 0 && (
+        <div className="p-2">
+          <p className="text-[10px] uppercase text-gray-500 px-2 py-1">Videos</p>
+          {searchSuggestions.videos.map(v => (
+            <button
+              key={v.id}
+              onMouseDown={(e) => { e.preventDefault(); fetchSingleVideo(v.id); setShowSuggestions(false); }}
+              className="w-full flex items-center gap-2 px-2 py-1.5 hover:bg-[#272727] rounded text-left"
+            >
+              <img src={v.thumbnailUrl} alt="" className="w-10 h-7 object-cover rounded" />
+              <div className="flex-1 min-w-0">
+                <p className="text-xs font-medium text-gray-100 truncate">{v.title}</p>
+                <p className="text-[10px] text-gray-500">{formatViews(v.views)} views</p>
+              </div>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {searchSuggestions.soundtracks.length > 0 && (
+        <div className="p-2 border-t border-gray-800">
+          <p className="text-[10px] uppercase text-gray-500 px-2 py-1">Soundtracks</p>
+          {searchSuggestions.soundtracks.map(s => (
+            <button
+              key={s.id}
+              onMouseDown={(e) => { e.preventDefault(); fetchSingleVideo(s.videoId); setShowSuggestions(false); }}
+              className="w-full flex items-center gap-2 px-2 py-1.5 hover:bg-[#272727] rounded text-left"
+            >
+              <Music className="w-4 h-4 text-purple-400" />
+              <div className="flex-1 min-w-0">
+                <p className="text-xs font-medium text-gray-100 truncate">{s.title}</p>
+                <p className="text-[10px] text-gray-500 truncate">{s.artist}</p>
+              </div>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {searchSuggestions.creators.length > 0 && (
+        <div className="p-2 border-t border-gray-800">
+          <p className="text-[10px] uppercase text-gray-500 px-2 py-1">Creators</p>
+          {searchSuggestions.creators.map(c => (
+            <button
+              key={c.id}
+              onMouseDown={(e) => { e.preventDefault(); fetchPublicProfile(c.name); setShowSuggestions(false); }}
+              className="w-full flex items-center gap-2 px-2 py-1.5 hover:bg-[#272727] rounded text-left"
+            >
+              <Avatar name={c.name} url={c.avatarUrl} size={24} />
+              <p className="text-xs font-medium text-gray-100 truncate">{c.name}</p>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {searchSuggestions.videos.length === 0 &&
+        searchSuggestions.soundtracks.length === 0 &&
+        searchSuggestions.creators.length === 0 && (
+          <p className="text-xs text-gray-500 p-3">No suggestions</p>
+        )}
+    </div>
+  )}
 </div>
         <div className="flex items-center gap-2">
   {user && (
@@ -1716,6 +1853,93 @@ onEnded={(e) => {
       Search results for "{searchQuery}"
     </h1>
 
+    {/* Recent searches */}
+    {recentSearches.length > 0 && (
+      <div className="flex items-center gap-2 mb-4 flex-wrap">
+        <Clock className="w-3.5 h-3.5 text-gray-500" />
+        <span className="text-xs text-gray-500">Recent:</span>
+        {recentSearches.map(r => (
+          <button
+            key={r}
+            onClick={() => runSearch(r)}
+            className="text-xs px-2 py-1 rounded-full bg-[#272727] hover:bg-gray-700 text-gray-300"
+          >
+            {r}
+          </button>
+        ))}
+        <button
+          onClick={() => { setRecentSearches([]); localStorage.removeItem('soldout_recent_searches'); }}
+          className="text-xs text-red-400 hover:text-red-300 ml-1"
+        >
+          Clear
+        </button>
+      </div>
+    )}
+
+    {/* Filter row */}
+    <div className="flex flex-wrap gap-2 mb-5">
+      <select
+        value={searchFilters.category}
+        onChange={(e) => { const f = { ...searchFilters, category: e.target.value }; setSearchFilters(f); runSearch(searchQuery, { filters: f }); }}
+        className="bg-[#181818] border border-gray-700 rounded-lg px-2 py-1.5 text-xs text-gray-300"
+      >
+        <option value="">All categories</option>
+        {categories.map(c => <option key={c.id} value={c.slug}>{c.name}</option>)}
+      </select>
+
+      <select
+        value={searchFilters.dateRange}
+        onChange={(e) => { const f = { ...searchFilters, dateRange: e.target.value }; setSearchFilters(f); runSearch(searchQuery, { filters: f }); }}
+        className="bg-[#181818] border border-gray-700 rounded-lg px-2 py-1.5 text-xs text-gray-300"
+      >
+        <option value="all">Any time</option>
+        <option value="day">Last 24 hours</option>
+        <option value="week">This week</option>
+        <option value="month">This month</option>
+        <option value="year">This year</option>
+      </select>
+
+      <select
+        value={`${searchFilters.durationMin || ''}-${searchFilters.durationMax || ''}`}
+        onChange={(e) => {
+          const [min, max] = e.target.value.split('-');
+          const f = { ...searchFilters, durationMin: min, durationMax: max };
+          setSearchFilters(f);
+          runSearch(searchQuery, { filters: f });
+        }}
+        className="bg-[#181818] border border-gray-700 rounded-lg px-2 py-1.5 text-xs text-gray-300"
+      >
+        <option value="-">Any duration</option>
+        <option value="-60">Under 1 min</option>
+        <option value="60-300">1–5 min</option>
+        <option value="300-1200">5–20 min</option>
+        <option value="1200-">20+ min</option>
+      </select>
+
+      <select
+        value={searchFilters.minViews}
+        onChange={(e) => { const f = { ...searchFilters, minViews: e.target.value }; setSearchFilters(f); runSearch(searchQuery, { filters: f }); }}
+        className="bg-[#181818] border border-gray-700 rounded-lg px-2 py-1.5 text-xs text-gray-300"
+      >
+        <option value="">Any views</option>
+        <option value="100">100+ views</option>
+        <option value="1000">1K+ views</option>
+        <option value="10000">10K+ views</option>
+      </select>
+
+      <select
+        value={searchFilters.sort}
+        onChange={(e) => { const f = { ...searchFilters, sort: e.target.value }; setSearchFilters(f); runSearch(searchQuery, { filters: f }); }}
+        className="bg-[#181818] border border-gray-700 rounded-lg px-2 py-1.5 text-xs text-gray-300 ml-auto"
+      >
+        <option value="relevance">Relevance</option>
+        <option value="newest">Newest</option>
+        <option value="views">Most Viewed</option>
+        <option value="likes">Most Liked</option>
+      </select>
+    </div>
+
+    {/* Tabs */}
     <div className="flex gap-2 mb-5">
       {['videos', 'soundtracks'].map(t => (
         <button
@@ -1733,7 +1957,22 @@ onEnded={(e) => {
         <p className="text-gray-400">No videos match "{searchQuery}".</p>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-          {searchResults.videos.map(v => <VideoCard key={v.id} video={v} onOpen={fetchSingleVideo} />)}
+          {searchResults.videos.map(v => (
+            <div key={v.id} onClick={() => fetchSingleVideo(v.id)} className="cursor-pointer group animate-cardin">
+              <div className="relative rounded-xl overflow-hidden aspect-video bg-black w-full max-w-full sm:max-w-[260px]">
+                <img src={v.thumbnailUrl} alt={v.title} className="w-full h-full object-cover group-hover:scale-105 transition" />
+                <span className="absolute bottom-1.5 right-1.5 bg-black/80 text-white text-[10px] px-1.5 py-0.5 rounded">
+                  {v.duration}
+                </span>
+              </div>
+              <h3 className="font-semibold mt-2 line-clamp-2 text-sm text-gray-100 max-w-full sm:max-w-[260px]">
+                {highlightText(v.title, searchQuery)}
+              </h3>
+              <p className="text-xs text-gray-400">
+                {formatViews(v.views)} views • {v._count?.likes || 0} likes • {v._count?.comments || 0} comments
+              </p>
+            </div>
+          ))}
         </div>
       )
     )}
@@ -1751,7 +1990,9 @@ onEnded={(e) => {
             >
               <img src={s.video.thumbnailUrl} alt={s.title} className="w-20 h-14 rounded object-cover" />
               <div className="flex-1 min-w-0">
-                <p className="text-sm font-semibold text-gray-100 truncate">{s.title} — {s.artist}</p>
+                <p className="text-sm font-semibold text-gray-100 truncate">
+                  {highlightText(s.title, searchQuery)} — {highlightText(s.artist, searchQuery)}
+                </p>
                 <p className="text-xs text-gray-400 truncate">from video: {s.video.title}</p>
               </div>
               <Music className="w-4 h-4 text-purple-400" />

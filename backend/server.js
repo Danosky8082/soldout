@@ -471,52 +471,162 @@ app.delete('/api/soundtracks/:id', authRequired, async (req, res) => {
   }
 });
 
+// ---------- SEARCH (ranked + filtered) ----------
 app.get('/api/search', async (req, res) => {
   try {
     const q = (req.query.q || '').trim();
-    if (!q) return res.json({ videos: [], soundtracks: [] });
+    if (!q) return res.json({ videos: [], soundtracks: [], total: 0 });
 
-    const [videos, soundtracks] = await Promise.all([
+    const {
+      category,        // slug, optional
+      dateRange,       // 'day' | 'week' | 'month' | 'year' | 'all'
+      durationMin,     // seconds
+      durationMax,     // seconds
+      minViews,        // integer
+      sort             // 'relevance' | 'newest' | 'views' | 'likes'
+    } = req.query;
+
+    // Date filter
+    let createdAfter;
+    const now = Date.now();
+    if (dateRange === 'day') createdAfter = new Date(now - 24 * 60 * 60 * 1000);
+    else if (dateRange === 'week') createdAfter = new Date(now - 7 * 24 * 60 * 60 * 1000);
+    else if (dateRange === 'month') createdAfter = new Date(now - 30 * 24 * 60 * 60 * 1000);
+    else if (dateRange === 'year') createdAfter = new Date(now - 365 * 24 * 60 * 60 * 1000);
+
+    // Fetch candidate videos (loose filter) then score in JS
+    const candidates = await prisma.video.findMany({
+      where: {
+        status: 'APPROVED',
+        ...(createdAfter ? { createdAt: { gte: createdAfter } } : {}),
+        ...(minViews ? { views: { gte: Number(minViews) } } : {}),
+        ...(category ? { categories: { some: { category: { slug: category } } } } : {}),
+        OR: [
+          { title: { contains: q, mode: 'insensitive' } },
+          { description: { contains: q, mode: 'insensitive' } },
+          { synopsis: { contains: q, mode: 'insensitive' } },
+          { user: { name: { contains: q, mode: 'insensitive' } } },
+          { soundtracks: { some: { title: { contains: q, mode: 'insensitive' } } } },
+          { soundtracks: { some: { artist: { contains: q, mode: 'insensitive' } } } }
+        ]
+      },
+      take: 100,
+      include: {
+        user: { select: { id: true, name: true, avatarUrl: true } },
+        categories: { include: { category: true } },
+        _count: { select: { likes: true, comments: true, soundtracks: true } },
+        soundtracks: { select: { title: true, artist: true } }
+      }
+    });
+
+    const qLower = q.toLowerCase();
+
+    // Score each video
+    const scored = candidates.map(v => {
+      const titleL = (v.title || '').toLowerCase();
+      const descL = (v.description || '').toLowerCase();
+      const synL = (v.synopsis || '').toLowerCase();
+      const creatorL = (v.user?.name || '').toLowerCase();
+
+      let score = 0;
+      if (titleL.includes(qLower)) {
+        score += 10;
+        if (titleL.startsWith(qLower)) score += 3; // extra for prefix match
+      }
+      if (descL.includes(qLower)) score += 5;
+      if (synL.includes(qLower)) score += 2;
+      if (creatorL.includes(qLower)) score += 4;
+      if (v.soundtracks?.some(s => (s.title + ' ' + s.artist).toLowerCase().includes(qLower))) {
+        score += 4;
+      }
+
+      // Popularity boost (log-scale)
+      score += Math.min(5, Math.log10((v.views || 0) + 1));
+      score += Math.min(3, Math.log10((v._count?.likes || 0) + 1));
+
+      // Recency boost (max +2 for very fresh)
+      const ageDays = (Date.now() - new Date(v.createdAt).getTime()) / (1000 * 60 * 60 * 24);
+      if (ageDays < 7) score += 2;
+      else if (ageDays < 30) score += 1;
+
+      // Duration filter
+      let durPass = true;
+      const m = /^(\d{1,3}):([0-5]\d)$/.exec(v.duration || '');
+      if (m) {
+        const totalSec = Number(m[1]) * 60 + Number(m[2]);
+        if (durationMin && totalSec < Number(durationMin)) durPass = false;
+        if (durationMax && totalSec > Number(durationMax)) durPass = false;
+      }
+      return { video: v, score, durPass };
+    }).filter(s => s.durPass);
+
+    // Sort
+    let results = [...scored];
+    if (sort === 'newest') results.sort((a, b) => new Date(b.video.createdAt) - new Date(a.video.createdAt));
+    else if (sort === 'views') results.sort((a, b) => b.video.views - a.video.views);
+    else if (sort === 'likes') results.sort((a, b) => (b.video._count?.likes || 0) - (a.video._count?.likes || 0));
+    else results.sort((a, b) => b.score - a.score); // default relevance
+
+    const videos = results.slice(0, 30).map(r => r.video);
+
+    // Soundtracks (still shown separately)
+    const soundtracks = await prisma.soundtrack.findMany({
+      where: {
+        OR: [
+          { title: { contains: q, mode: 'insensitive' } },
+          { artist: { contains: q, mode: 'insensitive' } },
+          { album: { contains: q, mode: 'insensitive' } }
+        ]
+      },
+      take: 20,
+      include: {
+        video: { select: { id: true, title: true, status: true, thumbnailUrl: true } }
+      }
+    });
+
+    res.json({
+      videos,
+      soundtracks: soundtracks.filter(s => s.video?.status === 'APPROVED'),
+      total: videos.length
+    });
+  } catch (err) {
+    console.error('SEARCH failed:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ---------- SEARCH SUGGEST (autocomplete) ----------
+app.get('/api/search/suggest', async (req, res) => {
+  try {
+    const q = (req.query.q || '').trim();
+    if (!q || q.length < 2) return res.json({ videos: [], soundtracks: [], creators: [] });
+
+    const [videos, soundtracks, creators] = await Promise.all([
       prisma.video.findMany({
-        where: {
-          status: 'APPROVED',
-          OR: [
-            { title: { contains: q, mode: 'insensitive' } },
-            { description: { contains: q, mode: 'insensitive' } },
-            { synopsis: { contains: q, mode: 'insensitive' } }
-          ]
-        },
-        take: 20,
-        include: {
-          _count: { select: { likes: true, comments: true, soundtracks: true } },
-          user: { select: { id: true, name: true, avatarUrl: true } },
-          categories: { include: { category: true } }
-        },
-        orderBy: { createdAt: 'desc' }
+        where: { status: 'APPROVED', title: { contains: q, mode: 'insensitive' } },
+        take: 5,
+        select: { id: true, title: true, thumbnailUrl: true, views: true }
       }),
       prisma.soundtrack.findMany({
         where: {
           OR: [
             { title: { contains: q, mode: 'insensitive' } },
-            { artist: { contains: q, mode: 'insensitive' } },
-            { album: { contains: q, mode: 'insensitive' } }
+            { artist: { contains: q, mode: 'insensitive' } }
           ]
         },
-        take: 20,
-        include: {
-          video: {
-            select: { id: true, title: true, status: true, thumbnailUrl: true }
-          }
-        }
+        take: 5,
+        select: { id: true, title: true, artist: true, videoId: true }
+      }),
+      prisma.user.findMany({
+        where: { name: { contains: q, mode: 'insensitive' } },
+        take: 5,
+        select: { id: true, name: true, avatarUrl: true }
       })
     ]);
 
-    res.json({
-      videos,
-      soundtracks: soundtracks.filter(s => s.video?.status === 'APPROVED')
-    });
+    res.json({ videos, soundtracks, creators });
   } catch (err) {
-    console.error('SEARCH failed:', err);
+    console.error('SUGGEST failed:', err);
     res.status(500).json({ error: err.message });
   }
 });
