@@ -279,6 +279,170 @@ function VideoCard({ video, onOpen, compact = false }) {
   );
 }
 
+function ShortsFeed({ shorts, onOpen, onLike, user, requireAuth, onRefresh }) {
+  const containerRef = useRef(null);
+  const videoRefs = useRef({});
+  const [activeId, setActiveId] = useState(shorts[0]?.id || null);
+  const [muted, setMuted] = useState(true);
+  const [liking, setLiking] = useState(false);
+
+  // Track which short is visible using IntersectionObserver
+  useEffect(() => {
+    if (!shorts.length) return;
+    const obs = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting && entry.intersectionRatio > 0.6) {
+            const id = entry.target.dataset.shortId;
+            setActiveId(id);
+          }
+        });
+      },
+      { threshold: [0.6], root: containerRef.current }
+    );
+
+    containerRef.current?.querySelectorAll('[data-short-id]').forEach(el => obs.observe(el));
+    return () => obs.disconnect();
+  }, [shorts]);
+
+  // Auto-play the active short, pause others
+  useEffect(() => {
+    Object.entries(videoRefs.current).forEach(([id, v]) => {
+      if (!v) return;
+      if (id === activeId) {
+        v.muted = muted;
+        v.play().catch(() => {});
+      } else {
+        v.pause();
+        try { v.currentTime = 0; } catch {}
+      }
+    });
+  }, [activeId, muted]);
+
+  useEffect(() => {
+    if (!shorts.length && onRefresh) onRefresh();
+  }, [shorts.length]);
+
+  const togglePlay = (id) => {
+    const v = videoRefs.current[id];
+    if (!v) return;
+    if (v.paused) v.play().catch(() => {});
+    else v.pause();
+  };
+
+  const toggleMute = () => setMuted(m => !m);
+
+  if (!shorts.length) {
+    return (
+      <div className="flex flex-col items-center justify-center h-[70vh] text-center">
+        <Film className="w-12 h-12 text-gray-700 mb-3" />
+        <p className="text-gray-400 text-sm">No Shorts yet.</p>
+        <p className="text-gray-500 text-xs mt-1">Upload a video and tag it <b>Shorts</b> to appear here.</p>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      ref={containerRef}
+      className="h-[calc(100vh-64px)] md:h-[calc(100vh-64px)] overflow-y-scroll snap-y snap-mandatory scroll-smooth category-scroll"
+      style={{ scrollSnapType: 'y mandatory' }}
+    >
+      {shorts.map((v) => (
+        <div
+          key={v.id}
+          data-short-id={v.id}
+          className="snap-start snap-always h-[calc(100vh-64px)] w-full flex items-center justify-center relative bg-black"
+        >
+          {/* Video container */}
+          <div className="relative h-full w-full max-w-[500px] mx-auto">
+            <video
+              ref={(el) => { if (el) videoRefs.current[v.id] = el; }}
+              src={v.videoUrl}
+              poster={v.thumbnailUrl}
+              loop
+              playsInline
+              muted={muted}
+              preload="metadata"
+              className="w-full h-full object-contain bg-black"
+              onClick={() => togglePlay(v.id)}
+            />
+
+            {/* Mute button */}
+            <button
+              onClick={(e) => { e.stopPropagation(); toggleMute(); }}
+              className="absolute top-4 right-4 z-20 bg-black/60 hover:bg-black text-white p-2 rounded-full"
+              title={muted ? 'Unmute' : 'Mute'}
+            >
+              {muted ? <VolumeX className="w-5 h-5" /> : <Volume2 className="w-5 h-5" />}
+            </button>
+
+            {/* Right-side action rail */}
+            <div className="absolute right-3 bottom-24 flex flex-col items-center gap-4 z-20">
+              <button
+                onClick={async (e) => {
+                  e.stopPropagation();
+                  if (liking) return;
+                  setLiking(true);
+                  await onLike(v.id, v.likedByMe);
+                  setLiking(false);
+                }}
+                className={`flex flex-col items-center gap-1 ${v.likedByMe ? 'text-red-500' : 'text-white'}`}
+              >
+                <div className={`p-2.5 rounded-full ${v.likedByMe ? 'bg-red-600' : 'bg-black/60'} backdrop-blur`}>
+                  <ThumbsUp className="w-5 h-5" />
+                </div>
+                <span className="text-xs font-semibold">{v._count?.likes || 0}</span>
+              </button>
+
+              <button
+                onClick={(e) => { e.stopPropagation(); onOpen(v.id); }}
+                className="flex flex-col items-center gap-1 text-white"
+              >
+                <div className="p-2.5 rounded-full bg-black/60 backdrop-blur">
+                  <MessageSquare className="w-5 h-5" />
+                </div>
+                <span className="text-xs font-semibold">{v._count?.comments || 0}</span>
+              </button>
+
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  navigator.clipboard?.writeText(`${window.location.origin}/?v=${v.id}`);
+                  alert('Link copied');
+                }}
+                className="flex flex-col items-center gap-1 text-white"
+              >
+                <div className="p-2.5 rounded-full bg-black/60 backdrop-blur">
+                  <Search className="w-5 h-5" />
+                </div>
+                <span className="text-xs font-semibold">Share</span>
+              </button>
+            </div>
+
+            {/* Bottom-left caption */}
+            <div className="absolute left-3 bottom-6 right-20 z-20 text-white">
+              <div className="flex items-center gap-2 mb-2">
+                <Avatar name={v.user?.name || 'User'} url={v.user?.avatarUrl} size={32} />
+                <span className="text-sm font-bold">@{v.user?.name || 'creator'}</span>
+              </div>
+              <p className="text-sm font-medium line-clamp-2 mb-1">{v.title}</p>
+              {v.duration && (
+                <p className="text-[11px] text-gray-300">⏱ {v.duration}</p>
+              )}
+            </div>
+          </div>
+        </div>
+      ))}
+
+      {/* End-of-feed hint */}
+      <div className="snap-start h-[200px] flex items-center justify-center text-gray-500 text-sm bg-[#0f0f0f]">
+        You've reached the end — swipe up to watch again or open Home.
+      </div>
+    </div>
+  );
+}
+
 export default function App() {
   const [page, setPage] = useState('home');
   const [videos, setVideos] = useState([]);
@@ -316,7 +480,9 @@ const [viewedIds, setViewedIds] = useState(() => new Set());
     const [myVideos, setMyVideos] = useState([]);
     const [myVideosLoading, setMyVideosLoading] = useState(false);
     const [editingVideo, setEditingVideo] = useState(null); // { id, title, description, synopsis, categoryIds }  
-
+    const [shorts, setShorts] = useState([]);
+    const [shortsLoading, setShortsLoading] = useState(false);
+  
   const [newTrivia, setNewTrivia] = useState({ question: '', options: ['', '', '', ''], answerIndex: 0 });
 
   const [newTrack, setNewTrack] = useState({ title: '', artist: '', album: '', year: '', audioUrl: '', coverUrl: '', spotifyUrl: '', youtubeUrl: '' });
@@ -365,6 +531,33 @@ const [forgotEmail, setForgotEmail] = useState('');
     } catch (e) { setError('Could not load videos: ' + e.message); }
     finally { endBar(); }
   };
+
+  const fetchShorts = async () => {
+  setShortsLoading(true);
+  try {
+    const res = await apiFetch(`/shorts`, { headers: authHeaders() });
+    const data = await res.json();
+    setShorts(Array.isArray(data) ? data : []);
+  } catch (e) { setError('Could not load Shorts: ' + e.message); }
+  finally { setShortsLoading(false); }
+};
+
+  const likeShort = async (id, currentlyLiked) => {
+  if (!requireAuth('like videos')) return;
+  try {
+    const res = await apiFetch(`/videos/${id}/like`, {
+      method: 'POST',
+      headers: authHeaders()
+    });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.error);
+    setShorts(prev => prev.map(s => s.id === id ? {
+      ...s,
+      likedByMe: json.liked,
+      _count: { ...s._count, likes: (s._count?.likes || 0) + (json.liked ? 1 : -1) }
+    } : s));
+  } catch (e) { setError(e.message); }
+};
 
   const fetchCategories = async () => {
   try {
@@ -1171,6 +1364,7 @@ const sortedComments = (list) => {
       </div>
 
       <SidebarBtn icon={<Home />} label="Home" active={page === 'home'} onClick={() => { goTo('home'); setMobileNavOpen(false); }} />
+      <SidebarBtn icon={<PlaySquare />} label="Shorts" active={page === 'shorts'} onClick={() => { goTo('shorts'); fetchShorts(); setMobileNavOpen(false); }} />
       <SidebarBtn icon={<Upload />} label="Upload" active={page === 'upload'} onClick={() => { goTo('upload'); setMobileNavOpen(false); }} />
       <SidebarBtn icon={<Clapperboard />} label="My Videos" active={page === 'my-videos'} onClick={() => { goTo('my-videos'); fetchMyVideos(); setMobileNavOpen(false); }} />
       {user?.role === 'ADMIN' && (
@@ -1209,7 +1403,7 @@ const sortedComments = (list) => {
       <div className="flex">
         <aside className="w-56 hidden md:flex flex-col gap-1 p-3 sticky top-14 h-[calc(100vh-56px)] bg-[#181818] border-r border-gray-800">
           <SidebarBtn icon={<Home />} label="Home" active={page === 'home'} onClick={() => goTo('home')} />
-          <SidebarBtn icon={<PlaySquare />} label="Shorts" />
+          <SidebarBtn icon={<PlaySquare />} label="Shorts" active={page === 'shorts'} onClick={() => { goTo('shorts'); fetchShorts(); }} />
           <SidebarBtn icon={<Compass />} label="Explore" />
           <SidebarBtn icon={<Upload />} label="Upload Video" active={page === 'upload'} onClick={() => goTo('upload')} />
           <SidebarBtn icon={<MessageSquare />} label="Comments" />
@@ -1235,6 +1429,37 @@ const sortedComments = (list) => {
   >
     All
   </button>
+
+  <button
+  onClick={() => selectCategory('all')}
+  className={`px-3 py-1.5 rounded-lg text-sm font-medium whitespace-nowrap transition ${activeCategory === 'all' ? 'bg-white text-black' : 'bg-[#272727] text-gray-300 hover:bg-gray-700'}`}
+>
+  All
+</button>
+
+{/* ← Shorts quick filter */}
+<button
+  onClick={() => { setActiveCategory('shorts'); fetchVideosFiltered('shorts', sortBy); }}
+  className={`px-3 py-1.5 rounded-lg text-sm font-medium whitespace-nowrap transition ${activeCategory === 'shorts' ? 'bg-white text-black' : 'bg-[#272727] text-gray-300 hover:bg-gray-700'}`}
+>
+  Shorts
+</button>
+
+<button
+  onClick={() => selectCategory('all')}
+  className={`px-3 py-1.5 rounded-lg text-sm font-medium whitespace-nowrap transition ${activeCategory === 'all' ? 'bg-white text-black' : 'bg-[#272727] text-gray-300 hover:bg-gray-700'}`}
+>
+  All
+</button>
+
+{/* ← Shorts quick filter */}
+<button
+  onClick={() => { setActiveCategory('shorts'); fetchVideosFiltered('shorts', sortBy); }}
+  className={`px-3 py-1.5 rounded-lg text-sm font-medium whitespace-nowrap transition ${activeCategory === 'shorts' ? 'bg-white text-black' : 'bg-[#272727] text-gray-300 hover:bg-gray-700'}`}
+>
+  Shorts
+</button>
+
 
   {categories.slice(0, 12).map(c => (
     <button
@@ -1308,6 +1533,25 @@ const sortedComments = (list) => {
                 )}
               </>
             )}
+
+{page === 'shorts' && (
+  <div className="-mx-3 sm:-mx-4 md:-mx-6">
+    {shortsLoading ? (
+      <div className="flex items-center justify-center h-[70vh]">
+        <Loader2 className="w-6 h-6 text-red-500 animate-spin" />
+      </div>
+    ) : (
+      <ShortsFeed
+        shorts={shorts}
+        onOpen={(id) => fetchSingleVideo(id)}
+        onLike={likeShort}
+        user={user}
+        requireAuth={requireAuth}
+        onRefresh={fetchShorts}
+      />
+    )}
+  </div>
+)}
 
             {page === 'watch' && selectedVideo && (
   <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 sm:gap-6 min-w-0">

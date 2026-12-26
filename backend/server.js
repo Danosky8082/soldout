@@ -401,6 +401,34 @@ const commentsWithLikes = comments.map(c => ({
   }
 });
 
+// ---------- SHORTS FEED ----------
+app.get('/api/shorts', authOptional, async (req, res) => {
+  try {
+    const { cursor, limit = 12 } = req.query;
+    const videos = await prisma.video.findMany({
+      where: {
+        status: 'APPROVED',
+        categories: { some: { category: { slug: 'shorts' } } }
+      },
+      orderBy: { createdAt: 'desc' },
+      take: Math.min(Number(limit) || 12, 30),
+      ...(cursor ? { skip: 1, cursor: { id: cursor } } : {}),
+      include: {
+        user: { select: { id: true, name: true, avatarUrl: true } },
+        likes: req.user ? { where: { userId: req.user.id }, select: { id: true } } : false,
+        _count: { select: { likes: true, comments: true } }
+      }
+    });
+    res.json(videos.map(v => ({
+      ...v,
+      likedByMe: Array.isArray(v.likes) && v.likes.length > 0
+    })));
+  } catch (err) {
+    console.error('SHORTS failed:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // ---------- SOUNDTRACKS ----------
 app.post('/api/videos/:id/soundtracks', authRequired, validate(soundtrackSchema), async (req, res) => {
   try {
@@ -507,33 +535,46 @@ app.post(
       const problem = moderateUpload({ title, description, videoFile, thumbFile, duration });
       if (problem) return res.status(400).json({ error: problem });
 
-      const baseUrl = `${req.protocol}://${req.get('host')}`;
-
-      // Push video to Cloudinary (fallback to local /uploads/)
-      let videoUrl;
-try {
-  videoUrl = await pushToCloudinary(videoFile.path, 'video');
-} catch (err) {
-  console.error('CLOUDINARY VIDEO UPLOAD FAILED:', err.message);
-  return res.status(500).json({ error: 'Cloud video upload failed: ' + err.message });
-}
-
-      // Push thumbnail to Cloudinary (fallback to local /uploads/ or placeholder)
-      let thumbnailUrl = 'https://via.placeholder.com/640x360?text=Soldout.com';
-if (thumbFile) {
-  try {
-    thumbnailUrl = await pushToCloudinary(thumbFile.path, 'image');
-  } catch (err) {
-    console.error('CLOUDINARY THUMB UPLOAD FAILED:', err.message);
-    return res.status(500).json({ error: 'Cloud thumbnail upload failed: ' + err.message });
-  }
-}
-
+      // --- Parse categories first ---
       let catIds = [];
       if (categoryIds) {
         try { catIds = JSON.parse(categoryIds); } catch { catIds = String(categoryIds).split(',').filter(Boolean); }
       }
       catIds = Array.isArray(catIds) ? catIds.filter(Boolean) : [];
+
+      // --- If Shorts category chosen, enforce max 60s (before Cloudinary upload) ---
+      const shortsCat = await prisma.category.findUnique({ where: { slug: 'shorts' } });
+      if (shortsCat && catIds.includes(shortsCat.id)) {
+        const m = /^(\d{1,3}):([0-5]\d)$/.exec(duration || '');
+        if (m) {
+          const totalSec = Number(m[1]) * 60 + Number(m[2]);
+          if (totalSec > 60) {
+            return res.status(400).json({ error: 'Shorts must be 60 seconds or less' });
+          }
+        }
+      }
+
+      const baseUrl = `${req.protocol}://${req.get('host')}`;
+
+      // Push video to Cloudinary (fallback to local /uploads/)
+      let videoUrl;
+      try {
+        videoUrl = await pushToCloudinary(videoFile.path, 'video');
+      } catch (err) {
+        console.error('CLOUDINARY VIDEO UPLOAD FAILED:', err.message);
+        return res.status(500).json({ error: 'Cloud video upload failed: ' + err.message });
+      }
+
+      // Push thumbnail to Cloudinary (fallback to local /uploads/ or placeholder)
+      let thumbnailUrl = 'https://via.placeholder.com/640x360?text=Soldout.com';
+      if (thumbFile) {
+        try {
+          thumbnailUrl = await pushToCloudinary(thumbFile.path, 'image');
+        } catch (err) {
+          console.error('CLOUDINARY THUMB UPLOAD FAILED:', err.message);
+          return res.status(500).json({ error: 'Cloud thumbnail upload failed: ' + err.message });
+        }
+      }
 
       const newVideo = await prisma.video.create({
         data: {
