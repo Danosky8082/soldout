@@ -889,9 +889,20 @@ app.post('/api/admin/videos/:id/approve', adminRequired, async (req, res) => {
         moderationNote: note || 'Approved',
         reviewedById: req.user.id,
         reviewedAt: new Date()
+        include: { user: { select: { name: true } } }
       }
     });
     await notify(video.userId, 'VIDEO_APPROVED', `Your video "${video.title}" was approved and is now live.`, video.id);
+    // Notify all followers of the uploader
+try {
+  const followers = await prisma.follow.findMany({
+    where: { followingId: video.userId },
+    select: { followerId: true }
+  });
+  for (const f of followers) {
+    await notify(f.followerId, 'FOLLOWED_UPLOAD', `${video.user?.name || 'A creator you follow'} uploaded "${video.title}"`, video.id);
+  }
+} catch (e) { console.error('Notify followers failed:', e.message); }
     res.json(video);
   } catch (err) {
     console.error('ADMIN approve failed:', err);
@@ -1401,7 +1412,7 @@ app.get('/api/users/:name', async (req, res) => {
       where: { name: { equals: name, mode: 'insensitive' } },
       select: {
         id: true, name: true, avatarUrl: true, role: true, createdAt: true,
-        _count: { select: { videos: true, comments: true } }
+        _count: { select: { videos: true, comments: true, followers: true, following: true } }
       }
     });
     if (!user) return res.status(404).json({ error: 'User not found' });
@@ -1417,6 +1428,109 @@ app.get('/api/users/:name', async (req, res) => {
     res.json({ user, videos });
   } catch (err) {
     console.error('PUBLIC PROFILE failed:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ---------- FOLLOW / UNFOLLOW ----------
+app.post('/api/users/:name/follow', authRequired, async (req, res) => {
+  try {
+    const targetName = decodeURIComponent(req.params.name);
+    const target = await prisma.user.findFirst({
+      where: { name: { equals: targetName, mode: 'insensitive' } },
+      select: { id: true, name: true }
+    });
+    if (!target) return res.status(404).json({ error: 'User not found' });
+    if (target.id === req.user.id) return res.status(400).json({ error: 'You cannot follow yourself' });
+
+    const existing = await prisma.follow.findUnique({
+      where: { followerId_followingId: { followerId: req.user.id, followingId: target.id } }
+    });
+
+    if (existing) {
+      await prisma.follow.delete({ where: { id: existing.id } });
+      return res.json({ following: false });
+    }
+
+    await prisma.follow.create({
+      data: { followerId: req.user.id, followingId: target.id }
+    });
+    await notify(target.id, 'NEW_FOLLOWER', `${req.user.name} started following you`);
+
+    res.json({ following: true });
+  } catch (err) {
+    console.error('FOLLOW failed:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get('/api/users/:name/follow-status', authOptional, async (req, res) => {
+  try {
+    const targetName = decodeURIComponent(req.params.name);
+    const target = await prisma.user.findFirst({
+      where: { name: { equals: targetName, mode: 'insensitive' } },
+      select: { id: true }
+    });
+    if (!target) return res.status(404).json({ error: 'User not found' });
+
+    const [followersCount, followingCount] = await Promise.all([
+      prisma.follow.count({ where: { followingId: target.id } }),
+      prisma.follow.count({ where: { followerId: target.id } })
+    ]);
+
+    let isFollowing = false;
+    if (req.user) {
+      const f = await prisma.follow.findUnique({
+        where: { followerId_followingId: { followerId: req.user.id, followingId: target.id } }
+      });
+      isFollowing = !!f;
+    }
+
+    res.json({ isFollowing, followersCount, followingCount });
+  } catch (err) {
+    console.error('FOLLOW STATUS failed:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Following feed — videos from creators you follow
+app.get('/api/me/following-feed', authRequired, async (req, res) => {
+  try {
+    const follows = await prisma.follow.findMany({
+      where: { followerId: req.user.id },
+      select: { followingId: true }
+    });
+    const ids = follows.map(f => f.followingId);
+    if (!ids.length) return res.json([]);
+
+    const videos = await prisma.video.findMany({
+      where: { status: 'APPROVED', userId: { in: ids } },
+      orderBy: { createdAt: 'desc' },
+      take: 24,
+      include: {
+        _count: { select: { comments: true, likes: true, soundtracks: true } },
+        user: { select: { id: true, name: true, avatarUrl: true } },
+        categories: { include: { category: true } }
+      }
+    });
+    res.json(videos);
+  } catch (err) {
+    console.error('FOLLOWING FEED failed:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// List following (for "Following" tab hint)
+app.get('/api/me/following', authRequired, async (req, res) => {
+  try {
+    const rows = await prisma.follow.findMany({
+      where: { followerId: req.user.id },
+      include: {
+        following: { select: { id: true, name: true, avatarUrl: true } }
+      }
+    });
+    res.json(rows.map(r => r.following));
+  } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });

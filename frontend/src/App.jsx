@@ -618,6 +618,10 @@ const [unreadCount, setUnreadCount] = useState(0);
 const [notifOpen, setNotifOpen] = useState(false);
 const [viewedIds, setViewedIds] = useState(() => new Set());
 
+const [followStatus, setFollowStatus] = useState({}); // { [name]: { isFollowing, followersCount, followingCount } }
+const [followingFeed, setFollowingFeed] = useState([]);
+const [followingFeedLoading, setFollowingFeedLoading] = useState(false);
+
 
   const [uploadProgress, setUploadProgress] = useState(0);
     const [probing, setProbing] = useState(false);
@@ -795,6 +799,42 @@ const fetchRelated = async (videoId) => {
   finally { endBar(); }
 };
 
+  const fetchFollowStatus = async (name) => {
+  try {
+    const res = await apiFetch(`/users/${encodeURIComponent(name)}/follow-status`, { headers: authHeaders() });
+    const data = await res.json();
+    if (res.ok) setFollowStatus(prev => ({ ...prev, [name]: data }));
+  } catch {}
+};
+
+const toggleFollow = async (name) => {
+  if (!requireAuth('follow creators')) return;
+  beginBar();
+  try {
+    const res = await apiFetch(`/users/${encodeURIComponent(name)}/follow`, {
+      method: 'POST',
+      headers: authHeaders()
+    });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.error);
+    await fetchFollowStatus(name);
+    if (json.following) setInfo(`You are now following @${name}`);
+    else setInfo(`Unfollowed @${name}`);
+  } catch (e) { setError(e.message); }
+  finally { endBar(); }
+};
+
+const fetchFollowingFeed = async () => {
+  if (!user) { setFollowingFeed([]); return; }
+  setFollowingFeedLoading(true);
+  try {
+    const res = await apiFetch(`/me/following-feed`, { headers: authHeaders() });
+    const data = await res.json();
+    setFollowingFeed(Array.isArray(data) ? data : []);
+  } catch { setFollowingFeed([]); }
+  finally { setFollowingFeedLoading(false); }
+};
+
 const deleteBulk = async () => {
   if (!bulkSelected.size) return;
   if (!confirm(`Delete ${bulkSelected.size} videos? This cannot be undone.`)) return;
@@ -896,7 +936,8 @@ const removeAvatar = async () => {
     const res = await fetch(`${API}/users/${encodeURIComponent(name)}`);
     const data = await res.json();
     if (!res.ok) throw new Error(data.error);
-    setPublicProfile(data);
+        setPublicProfile(data);
+    if (data.user?.name) fetchFollowStatus(data.user.name);
     goTo('public-profile');
   } catch (e) { setError('Profile not found: ' + e.message); }
   finally { setPublicProfileLoading(false); }
@@ -920,6 +961,8 @@ const removeAvatar = async () => {
       } catch {}
     }
     setSelectedVideo({ ...data, comments: tree, progressSec });
+if (data.user?.name) fetchFollowStatus(data.user.name);
+setViewedIds(prev => new Set(prev).add(id));
     setViewedIds(prev => new Set(prev).add(id));
     fetchRelated(id);
     if (!opts.noNavigate) goTo('watch');
@@ -1818,7 +1861,7 @@ const sortedComments = (list) => {
 
         <main className="flex-1 min-w-0 p-3 sm:p-4 md:p-6 max-w-[1400px] mx-auto w-full overflow-x-hidden pb-20 md:pb-6">
           <FadeIn keyId={pageKey}>
-            {page === 'home' && (
+           {page === 'home' && (
   <>
     {/* Category pills */}
     <div className="flex items-center gap-2 overflow-x-auto pb-4 category-scroll">
@@ -1827,6 +1870,17 @@ const sortedComments = (list) => {
         className={`px-3 py-1.5 rounded-lg text-sm font-medium whitespace-nowrap transition ${activeCategory === 'all' ? 'bg-white text-black' : 'bg-[#272727] text-gray-300 hover:bg-gray-700'}`}
       >
         All
+      </button>
+
+      {/* Following quick filter */}
+      <button
+        onClick={() => {
+          setActiveCategory('following');
+          if (user) fetchFollowingFeed();
+        }}
+        className={`px-3 py-1.5 rounded-lg text-sm font-medium whitespace-nowrap transition ${activeCategory === 'following' ? 'bg-white text-black' : 'bg-[#272727] text-gray-300 hover:bg-gray-700'}`}
+      >
+        Following
       </button>
 
       {categories.filter(c => c.slug !== 'shorts').slice(0, 12).map(c => (
@@ -1899,7 +1953,30 @@ const sortedComments = (list) => {
     )}
 
     {/* Videos grid */}
-    {videos.length === 0 ? (
+    {activeCategory === 'following' ? (
+      !user ? (
+        <EmptyState
+          icon={<Users className="w-12 h-12" />}
+          title="Sign in to see your Following feed"
+          subtitle="Follow creators and their new videos appear here."
+          action={{ label: 'Sign in', onClick: () => goTo('auth') }}
+        />
+      ) : followingFeedLoading ? (
+        <div className="flex items-center gap-2 text-gray-400 text-sm">
+          <Loader2 className="w-4 h-4 animate-spin" /> Loading...
+        </div>
+      ) : followingFeed.length === 0 ? (
+        <EmptyState
+          icon={<Users className="w-12 h-12" />}
+          title="No videos from creators you follow yet"
+          subtitle="Tap Follow on any creator's profile — their new videos will appear here."
+        />
+      ) : (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+          {followingFeed.map(v => <VideoCard key={v.id} video={v} onOpen={fetchSingleVideo} />)}
+        </div>
+      )
+    ) : videos.length === 0 ? (
       <EmptyState
         icon={<Film className="w-12 h-12" />}
         title="No videos here yet"
@@ -2060,6 +2137,29 @@ const sortedComments = (list) => {
   <ThumbsUp className={`w-4 h-4 ${likePulse ? 'like-heart' : ''}`} /> {selectedVideo._count?.likes || 0}
 </button>
       </div>
+
+{selectedVideo.user && user?.id !== selectedVideo.user.id && (
+  <div className="flex items-center gap-3">
+    <div className="flex items-center gap-2">
+      <Avatar name={selectedVideo.user.name} url={selectedVideo.user.avatarUrl} size={28} />
+      <span className="text-sm font-semibold text-gray-200">@{selectedVideo.user.name}</span>
+    </div>
+    {(() => {
+      const st = followStatus[selectedVideo.user.name] || {};
+      return (
+        <button
+          onClick={() => toggleFollow(selectedVideo.user.name)}
+          className={`text-xs px-3 py-1.5 rounded-full font-semibold transition ${st.isFollowing ? 'bg-[#272727] text-gray-200 hover:bg-gray-700' : 'bg-red-600 text-white hover:bg-red-700'}`}
+        >
+          {st.isFollowing ? 'Following ✓' : 'Follow'}
+        </button>
+      );
+    })()}
+    {followStatus[selectedVideo.user.name]?.followersCount > 0 && (
+      <span className="text-xs text-gray-500">{formatViews(followStatus[selectedVideo.user.name].followersCount)} followers</span>
+    )}
+  </div>
+)}
 
       {/* Report + categories + views */}
       <div className="flex items-center gap-3">
@@ -2993,15 +3093,36 @@ const sortedComments = (list) => {
     {!publicProfileLoading && !publicProfile && <p className="text-gray-400">User not found.</p>}
     {publicProfile && (
       <>
-        <div className="bg-[#181818] border border-gray-800 rounded-xl p-6 mb-6 flex items-center gap-4">
-          <Avatar name={publicProfile.user.name} url={publicProfile.user.avatarUrl} size={80} />
-          <div className="min-w-0">
-            <h1 className="text-2xl font-bold text-white truncate">{publicProfile.user.name}</h1>
-            <p className="text-xs text-gray-400">
-              Joined {new Date(publicProfile.user.createdAt).toLocaleDateString()} • {publicProfile.user._count.videos} videos • {publicProfile.user._count.comments} comments
-            </p>
-          </div>
-        </div>
+        <div className="bg-[#181818] border border-gray-800 rounded-xl p-6 mb-6 flex flex-col sm:flex-row sm:items-center gap-4">
+  <Avatar name={publicProfile.user.name} url={publicProfile.user.avatarUrl} size={80} />
+  <div className="min-w-0 flex-1">
+    <h1 className="text-2xl font-bold text-white truncate">{publicProfile.user.name}</h1>
+    <p className="text-xs text-gray-400">
+      Joined {new Date(publicProfile.user.createdAt).toLocaleDateString()} • {publicProfile.user._count.videos} videos • {publicProfile.user._count.comments} comments
+    </p>
+    {followStatus[publicProfile.user.name] && (
+      <p className="text-xs text-gray-400 mt-1">
+        <span className="text-purple-400 font-semibold">{formatViews(followStatus[publicProfile.user.name].followersCount)}</span> followers •{' '}
+        <span className="text-amber-400 font-semibold">{formatViews(followStatus[publicProfile.user.name].followingCount)}</span> following
+      </p>
+    )}
+  </div>
+  {user?.id !== publicProfile.user.id && (
+    <div>
+      {(() => {
+        const st = followStatus[publicProfile.user.name] || {};
+        return (
+          <button
+            onClick={() => toggleFollow(publicProfile.user.name)}
+            className={`text-sm px-4 py-2 rounded-full font-semibold transition ${st.isFollowing ? 'bg-[#272727] text-gray-200 hover:bg-gray-700' : 'bg-red-600 text-white hover:bg-red-700'}`}
+          >
+            {st.isFollowing ? 'Following ✓' : 'Follow'}
+          </button>
+        );
+      })()}
+    </div>
+  )}
+</div>
 
         <h2 className="text-lg font-bold text-white mb-3">Videos</h2>
         {publicProfile.videos.length === 0 ? (
