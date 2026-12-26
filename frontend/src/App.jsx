@@ -656,8 +656,6 @@ const [viewedIds, setViewedIds] = useState(() => new Set());
   const [pageKey, setPageKey] = useState(0);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [likePulse, setLikePulse] = useState(false);
-  setLikePulse(true);
-    setTimeout(() => setLikePulse(false), 400);
   const [showScrollTop, setShowScrollTop] = useState(false);
 
   const beginBar = () => setBarLoading(c => c + 1);
