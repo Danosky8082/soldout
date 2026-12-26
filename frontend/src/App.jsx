@@ -443,11 +443,7 @@ function ShortsFeed({ shorts, onOpen, onLike, user, requireAuth, onRefresh }) {
   );
 }
 
-// Auto-load search if ?q= is in URL
-const urlQ = new URLSearchParams(window.location.search).get('q');
-if (urlQ) {
-  setTimeout(() => runSearch(urlQ), 100);
-}
+
 
 function highlightText(text, query) {
   if (!query || !text) return text;
@@ -643,7 +639,7 @@ const fetchRelated = async (videoId) => {
   if (!user) return;
   setMyVideosLoading(true);
   try {
-    const res = await fetch(`${API}/me/videos`, { headers: authHeaders() });
+    const res = await apiFetch(`/me/videos`, { headers: authHeaders() });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error);
     setMyVideos(data);
@@ -701,7 +697,7 @@ const toggleBulkAll = (ids) => {
 const fetchContinueWatching = async () => {
   if (!user) { setContinueWatching([]); return; }
   try {
-    const res = await fetch(`${API}/me/continue-watching`, { headers: authHeaders() });
+    const res = await apiFetch(`/me/continue-watching`, { headers: authHeaders() });
     const data = await res.json();
     setContinueWatching(Array.isArray(data) ? data : []);
   } catch { setContinueWatching([]); }
@@ -709,7 +705,7 @@ const fetchContinueWatching = async () => {
 const fetchNotifications = async () => {
   if (!user) { setNotifications([]); setUnreadCount(0); return; }
   try {
-    const res = await fetch(`${API}/me/notifications`, { headers: authHeaders() });
+    const res = await apiFetch(`/me/notifications`, { headers: authHeaders() });
     const data = await res.json();
     setNotifications(data.notifications || []);
     setUnreadCount(data.unread || 0);
@@ -718,7 +714,7 @@ const fetchNotifications = async () => {
 
 const markAllRead = async () => {
   try {
-    await fetch(`${API}/me/notifications/read-all`, { method: 'POST', headers: authHeaders() });
+    await apiFetch(`/me/notifications/read-all`, { method: 'POST', headers: authHeaders() });
     setUnreadCount(0);
     setNotifications(prev => prev.map(n => ({ ...n, read: true })));
   } catch {}
@@ -847,13 +843,40 @@ if (window.location.pathname.startsWith('/u/')) {
     const parsed = JSON.parse(savedUser);
     setUser(parsed);
     // fetch continue watching once user is restored
-    fetch(`${API}/me/continue-watching`, { headers: { Authorization: `Bearer ${localStorage.getItem('soldout_token')}` } })
-      .then(r => r.json()).then(d => setContinueWatching(Array.isArray(d) ? d : []))
-      .catch(() => {});
-    fetch(`${API}/me/notifications`, { headers: { Authorization: `Bearer ${localStorage.getItem('soldout_token')}` } })
+    apiFetch(`/me/continue-watching`, { headers: authHeaders() })
+  .then(r => r.json()).then(d => setContinueWatching(Array.isArray(d) ? d : []))
+  .catch(() => {});
+apiFetch(`/me/notifications`, { headers: authHeaders() })
   .then(r => r.json())
   .then(d => { setNotifications(d.notifications || []); setUnreadCount(d.unread || 0); })
   .catch(() => {});
+  }
+}, []);
+
+  // ← NEW: Auto-refresh when the app loads with a stored user
+  useEffect(() => {
+    const token = localStorage.getItem('soldout_token');
+    const userStr = localStorage.getItem('soldout_user');
+    if (token && userStr) {
+      // Probe /auth/me — if it fails, try refreshing the token
+      apiFetch(`/auth/me`, { headers: authHeaders() })
+        .then(r => {
+          if (!r.ok) return tryRefreshToken();
+        })
+        .catch(() => {});
+    }
+  }, []);
+
+  useEffect(() => {
+  const params = new URLSearchParams(window.location.search);
+  if (params.get('token')) {
+    if (window.location.pathname.includes('verify-email')) {
+      setVerifyToken(params.get('token'));
+      goTo('verify-email');
+    } else if (window.location.pathname.includes('reset-password')) {
+      setResetToken(params.get('token'));
+      goTo('reset-password');
+    }
   }
 }, []);
 
@@ -885,14 +908,12 @@ useEffect(() => {
   const saveProgress = async (videoId, progressSec, durationSec = 0) => {
   if (!user) return null;
   try {
-    const res = await fetch(`${API}/history/${videoId}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...authHeaders() },
-      body: JSON.stringify({
-        progressSec: Math.floor(progressSec),
-        durationSec: Math.floor(durationSec)
-      })
+    const res = await apiFetch(`/history/${videoId}`, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json', ...authHeaders() },
+  body: JSON.stringify({ progressSec, durationSec })
     });
+    
     const json = await res.json();
     if (json?.removed) {
       setContinueWatching(prev => prev.filter(x => x.id !== videoId));
@@ -937,25 +958,15 @@ const shareVideo = async (platform) => {
     if (data.refreshToken) localStorage.setItem('soldout_refresh', data.refreshToken);
     localStorage.setItem('soldout_user', JSON.stringify(data.user));
     setUser(data.user);
-    fetch(`${API}/me/continue-watching`, { headers: { Authorization: `Bearer ${data.token}` } })
-      .then(r => r.json()).then(d => setContinueWatching(Array.isArray(d) ? d : []))
-      .catch(() => {});
+    apiFetch(`/me/continue-watching`, { headers: { Authorization: `Bearer ${data.token}` } })
+  .then(r => r.json()).then(d => setContinueWatching(Array.isArray(d) ? d : []))
+  .catch(() => {});
     goTo('home');
     setAuthForm({ name: '', email: '', password: '' });
   } catch (e) { setError(e.message); }
   finally { endBlocking(); }
 };
 
-const params = new URLSearchParams(window.location.search);
-if (params.get('token')) {
-  if (window.location.pathname.includes('verify-email')) {
-    setVerifyToken(params.get('token'));
-    goTo('verify-email');
-  } else if (window.location.pathname.includes('reset-password')) {
-    setResetToken(params.get('token'));
-    goTo('reset-password');
-  }
-}
 
 const verifyEmailNow = async () => {
   beginBlocking();
@@ -1094,6 +1105,12 @@ const runSearch = async (q, opts = {}) => {
   } catch (e) { setError(e.message); }
   finally { endBar(); }
 };
+
+// Auto-load search if ?q= is in URL
+const urlQ = new URLSearchParams(window.location.search).get('q');
+if (urlQ) {
+  setTimeout(() => runSearch(urlQ), 100);
+}
 
 const selectCategory = (slug) => {
   setActiveCategory(slug);
@@ -1520,7 +1537,7 @@ const sortedComments = (list) => {
                 key={n.id}
                 onClick={async () => {
                   if (!n.read) {
-                    await fetch(`${API}/me/notifications/${n.id}/read`, { method: 'POST', headers: authHeaders() });
+                    await apiFetch(`/me/notifications/${n.id}/read`, { method: 'POST', headers: authHeaders() });
                     setNotifications(prev => prev.map(x => x.id === n.id ? { ...x, read: true } : x));
                     setUnreadCount(c => Math.max(0, c - 1));
                   }
@@ -1665,66 +1682,42 @@ const sortedComments = (list) => {
               <>
                 <div className="flex items-center gap-2 overflow-x-auto pb-4 category-scroll">
   <button
-    onClick={() => selectCategory('all')}
-    className={`px-3 py-1.5 rounded-lg text-sm font-medium whitespace-nowrap transition ${activeCategory === 'all' ? 'bg-white text-black' : 'bg-[#272727] text-gray-300 hover:bg-gray-700'}`}
-  >
-    All
-  </button>
+  onClick={() => selectCategory('all')}
+  className={`px-3 py-1.5 rounded-lg text-sm font-medium whitespace-nowrap transition ${activeCategory === 'all' ? 'bg-white text-black' : 'bg-[#272727] text-gray-300 hover:bg-gray-700'}`}
+>
+  All
+</button>
 
+{/* Shorts quick filter */}
+<button
+  onClick={() => { setActiveCategory('shorts'); fetchVideosFiltered('shorts', sortBy); }}
+  className={`px-3 py-1.5 rounded-lg text-sm font-medium whitespace-nowrap transition ${activeCategory === 'shorts' ? 'bg-white text-black' : 'bg-[#272727] text-gray-300 hover:bg-gray-700'}`}
+>
+  Shorts
+</button>
+
+{categories.slice(0, 12).map(c => (
   <button
-  onClick={() => selectCategory('all')}
-  className={`px-3 py-1.5 rounded-lg text-sm font-medium whitespace-nowrap transition ${activeCategory === 'all' ? 'bg-white text-black' : 'bg-[#272727] text-gray-300 hover:bg-gray-700'}`}
->
-  All
-</button>
+    key={c.id}
+    onClick={() => selectCategory(c.slug)}
+    className={`px-3 py-1.5 rounded-lg text-sm font-medium whitespace-nowrap transition ${activeCategory === c.slug ? 'bg-white text-black' : 'bg-[#272727] text-gray-300 hover:bg-gray-700'}`}
+  >
+    {c.name}
+  </button>
+))}
 
-{/* ← Shorts quick filter */}
-<button
-  onClick={() => { setActiveCategory('shorts'); fetchVideosFiltered('shorts', sortBy); }}
-  className={`px-3 py-1.5 rounded-lg text-sm font-medium whitespace-nowrap transition ${activeCategory === 'shorts' ? 'bg-white text-black' : 'bg-[#272727] text-gray-300 hover:bg-gray-700'}`}
->
-  Shorts
-</button>
-
-<button
-  onClick={() => selectCategory('all')}
-  className={`px-3 py-1.5 rounded-lg text-sm font-medium whitespace-nowrap transition ${activeCategory === 'all' ? 'bg-white text-black' : 'bg-[#272727] text-gray-300 hover:bg-gray-700'}`}
->
-  All
-</button>
-
-{/* ← Shorts quick filter */}
-<button
-  onClick={() => { setActiveCategory('shorts'); fetchVideosFiltered('shorts', sortBy); }}
-  className={`px-3 py-1.5 rounded-lg text-sm font-medium whitespace-nowrap transition ${activeCategory === 'shorts' ? 'bg-white text-black' : 'bg-[#272727] text-gray-300 hover:bg-gray-700'}`}
->
-  Shorts
-</button>
-
-
-  {categories.slice(0, 12).map(c => (
-    <button
-      key={c.id}
-      onClick={() => selectCategory(c.slug)}
-      className={`px-3 py-1.5 rounded-lg text-sm font-medium whitespace-nowrap transition ${activeCategory === c.slug ? 'bg-white text-black' : 'bg-[#272727] text-gray-300 hover:bg-gray-700'}`}
-    >
-      {c.name}
-    </button>
-  ))}
-
-  {categories.length > 12 && (
-    <select
-      value={categories.some(c => c.slug === activeCategory) && !categories.slice(0, 12).some(c => c.slug === activeCategory) ? activeCategory : ''}
-      onChange={(e) => e.target.value && selectCategory(e.target.value)}
-      className="bg-[#272727] border border-gray-700 rounded-lg px-2 py-1.5 text-xs text-gray-300"
-    >
-      <option value="">More ▾</option>
-      {categories.slice(12).map(c => (
-        <option key={c.id} value={c.slug}>{c.name}</option>
-      ))}
-    </select>
-  )}
-
+{categories.length > 12 && (
+  <select
+    value={categories.some(c => c.slug === activeCategory) && !categories.slice(0, 12).some(c => c.slug === activeCategory) ? activeCategory : ''}
+    onChange={(e) => e.target.value && selectCategory(e.target.value)}
+    className="bg-[#272727] border border-gray-700 rounded-lg px-2 py-1.5 text-xs text-gray-300"
+  >
+    <option value="">More ▾</option>
+    {categories.slice(12).map(c => (
+      <option key={c.id} value={c.slug}>{c.name}</option>
+    ))}
+  </select>
+)}
   <div className="ml-auto flex items-center gap-2 shrink-0">
   <select
     value={sortBy}

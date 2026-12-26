@@ -167,23 +167,23 @@ app.post('/api/auth/register', authLimiter, validate(registerSchema), async (req
     const user = await prisma.user.create({ data: { name, email, passwordHash, role } });
 
     // Create verification token (valid 24h)
-const verifyToken = crypto.randomBytes(32).toString('hex');
-await prisma.verificationToken.create({
-  data: {
-    userId: user.id,
-    token: verifyToken,
-    expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000)
-  }
-});
-sendVerificationEmail(email, name, verifyToken).catch(err =>
-  console.error('SEND VERIFY EMAIL failed:', err.message)
-);
+    const verifyToken = crypto.randomBytes(32).toString('hex');
+    await prisma.verificationToken.create({
+      data: {
+        userId: user.id,
+        token: verifyToken,
+        expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000)
+      }
+    });
+    sendVerificationEmail(email, name, verifyToken).catch(err =>
+      console.error('SEND VERIFY EMAIL failed:', err.message)
+    );
 
     const token = signToken(user);
     const refreshToken = signRefreshToken(user);
     res.cookie('refreshToken', refreshToken, {
       httpOnly: true,
-      sameSite: 'lax',
+      sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
       secure: process.env.NODE_ENV === 'production',
       maxAge: 30 * 24 * 60 * 60 * 1000
     });
@@ -191,13 +191,14 @@ sendVerificationEmail(email, name, verifyToken).catch(err =>
     res.status(201).json({
       token,
       refreshToken,
-        user: { id: user.id, name: user.name, email: user.email, role: user.role, avatarUrl: user.avatarUrl, emailVerified: user.emailVerified, googleId: user.googleId }
+      user: { id: user.id, name: user.name, email: user.email, role: user.role, avatarUrl: user.avatarUrl, emailVerified: user.emailVerified, googleId: user.googleId }
     });
   } catch (err) {
     console.error('REGISTER failed:', err);
     res.status(500).json({ error: err.message });
   }
 });
+
 
 // Start Google OAuth
 app.get('/api/auth/google',
@@ -246,15 +247,14 @@ app.post('/api/auth/login', authLimiter, validate(loginSchema), async (req, res)
     const refreshToken = signRefreshToken(user);
     res.cookie('refreshToken', refreshToken, {
       httpOnly: true,
-      sameSite: 'lax',
+      sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
       secure: process.env.NODE_ENV === 'production',
       maxAge: 30 * 24 * 60 * 60 * 1000
     });
     res.json({
       token,
       refreshToken,
-        user: { id: user.id, name: user.name, email: user.email, role: user.role, avatarUrl: user.avatarUrl, emailVerified: user.emailVerified,  googleId: user.googleId }
-      
+      user: { id: user.id, name: user.name, email: user.email, role: user.role, avatarUrl: user.avatarUrl, emailVerified: user.emailVerified, googleId: user.googleId }
     });
   } catch (err) {
     console.error('LOGIN failed:', err);
@@ -277,14 +277,14 @@ app.post('/api/auth/refresh', async (req, res) => {
     const refreshToken = signRefreshToken(user);
     res.cookie('refreshToken', refreshToken, {
       httpOnly: true,
-      sameSite: 'lax',
+      sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
       secure: process.env.NODE_ENV === 'production',
       maxAge: 30 * 24 * 60 * 60 * 1000
     });
     res.json({
       token,
       refreshToken,
-        user: { id: user.id, name: user.name, email: user.email, role: user.role, avatarUrl: user.avatarUrl, emailVerified: user.emailVerified, googleId: user.googleId }
+      user: { id: user.id, name: user.name, email: user.email, role: user.role, avatarUrl: user.avatarUrl, emailVerified: user.emailVerified, googleId: user.googleId }
     });
   } catch (err) {
     res.status(401).json({ error: 'Invalid or expired refresh token' });
