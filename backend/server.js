@@ -889,20 +889,27 @@ app.post('/api/admin/videos/:id/approve', adminRequired, async (req, res) => {
         moderationNote: note || 'Approved',
         reviewedById: req.user.id,
         reviewedAt: new Date()
-        include: { user: { select: { name: true } } }
-      }
+      },
+      include: { user: { select: { name: true } } }
     });
     await notify(video.userId, 'VIDEO_APPROVED', `Your video "${video.title}" was approved and is now live.`, video.id);
+
     // Notify all followers of the uploader
-try {
-  const followers = await prisma.follow.findMany({
-    where: { followingId: video.userId },
-    select: { followerId: true }
-  });
-  for (const f of followers) {
-    await notify(f.followerId, 'FOLLOWED_UPLOAD', `${video.user?.name || 'A creator you follow'} uploaded "${video.title}"`, video.id);
-  }
-} catch (e) { console.error('Notify followers failed:', e.message); }
+    try {
+      const followers = await prisma.follow.findMany({
+        where: { followingId: video.userId },
+        select: { followerId: true }
+      });
+      for (const f of followers) {
+        await notify(
+          f.followerId,
+          'FOLLOWED_UPLOAD',
+          `${video.user?.name || 'A creator you follow'} uploaded "${video.title}"`,
+          video.id
+        );
+      }
+    } catch (e) { console.error('Notify followers failed:', e.message); }
+
     res.json(video);
   } catch (err) {
     console.error('ADMIN approve failed:', err);
