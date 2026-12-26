@@ -23,6 +23,9 @@ const { moderateUpload } = require('./moderation');
 const crypto = require('crypto');
 const { sendVerificationEmail, sendPasswordResetEmail } = require('./email');
 
+const passport = require('./passport');
+const session = require('express-session');
+
 const adapter = new PrismaPg({ connectionString: process.env.DATABASE_URL });
 const prisma = new PrismaClient({ adapter });
 
@@ -72,6 +75,15 @@ app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
 
 const allowedOrigins = (process.env.CORS_ORIGINS || 'http://localhost:5173')
   .split(',').map(s => s.trim()).filter(Boolean);
+
+  app.use(session({
+  secret: process.env.JWT_SECRET || 'soldout-session-secret',
+  resave: false,
+  saveUninitialized: false,
+  cookie: { secure: process.env.NODE_ENV === 'production' }
+}));
+app.use(passport.initialize());
+app.use(passport.session());
 
 app.use(cors({
   origin: (origin, cb) => {
@@ -186,6 +198,40 @@ sendVerificationEmail(email, name, verifyToken).catch(err =>
     res.status(500).json({ error: err.message });
   }
 });
+
+// Start Google OAuth
+app.get('/api/auth/google',
+  passport.authenticate('google', { scope: ['profile', 'email'] })
+);
+
+// Google callback
+app.get('/api/auth/google/callback',
+  passport.authenticate('google', { session: false, failureRedirect: `${process.env.CLIENT_URL}/?error=google_failed` }),
+  async (req, res) => {
+    try {
+      const user = req.user;
+      const token = signToken(user);
+      const refreshToken = signRefreshToken(user);
+
+      // Set refresh cookie (same options as login)
+      res.cookie('refreshToken', refreshToken, {
+        httpOnly: true,
+        sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
+        secure: process.env.NODE_ENV === 'production',
+        maxAge: 30 * 24 * 60 * 60 * 1000
+      });
+
+      // Redirect to frontend with token in query string (frontend reads it)
+      const redirectUrl = `${process.env.CLIENT_URL}/auth/success?token=${token}&refreshToken=${refreshToken}&user=${encodeURIComponent(JSON.stringify({
+        id: user.id, name: user.name, email: user.email, role: user.role, avatarUrl: user.avatarUrl, emailVerified: user.emailVerified
+      }))}`;
+      res.redirect(redirectUrl);
+    } catch (err) {
+      console.error('GOOGLE CALLBACK failed:', err);
+      res.redirect(`${process.env.CLIENT_URL}/?error=google_failed`);
+    }
+  }
+);
 
 app.post('/api/auth/login', authLimiter, validate(loginSchema), async (req, res) => {
   try {
@@ -1177,6 +1223,58 @@ app.get('/api/me/videos', authRequired, async (req, res) => {
     res.json(videos);
   } catch (err) {
     console.error('MY VIDEOS failed:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get('/api/users/:name', async (req, res) => {
+  try {
+    const name = decodeURIComponent(req.params.name);
+    const user = await prisma.user.findFirst({
+      where: { name: { equals: name, mode: 'insensitive' } },
+      select: {
+        id: true, name: true, avatarUrl: true, role: true, createdAt: true,
+        _count: { select: { videos: true, comments: true } }
+      }
+    });
+    if (!user) return res.status(404).json({ error: 'User not found' });
+
+    const videos = await prisma.video.findMany({
+      where: { userId: user.id, status: 'APPROVED' },
+      orderBy: { createdAt: 'desc' },
+      include: {
+        _count: { select: { likes: true, comments: true, soundtracks: true } },
+        categories: { include: { category: true } }
+      }
+    });
+    res.json({ user, videos });
+  } catch (err) {
+    console.error('PUBLIC PROFILE failed:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.delete('/api/me/account', authRequired, async (req, res) => {
+  try {
+    const userId = req.user.id;
+
+    // Delete all user-owned data in a transaction
+    // (Most relations already cascade, but be explicit for safety)
+    await prisma.$transaction([
+      prisma.videoLike.deleteMany({ where: { userId } }),
+      prisma.commentLike.deleteMany({ where: { userId } }),
+      prisma.triviaVote.deleteMany({ where: { userId } }),
+      prisma.watchHistory.deleteMany({ where: { userId } }),
+      prisma.notification.deleteMany({ where: { userId } }),
+      prisma.soundtrack.deleteMany({ where: { addedById: userId } }),
+      prisma.comment.deleteMany({ where: { userId } }),
+      prisma.video.deleteMany({ where: { userId } }),
+      prisma.user.delete({ where: { id: userId } })
+    ]);
+
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('DELETE ACCOUNT failed:', err);
     res.status(500).json({ error: err.message });
   }
 });

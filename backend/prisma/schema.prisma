@@ -28,7 +28,8 @@ model User {
   verificationTokens   VerificationToken[]
   passwordResetTokens  PasswordResetToken[]
   emailVerified Boolean @default(false)
-}
+  googleId      String?  @unique
+  }
 
 model Category {
   id     String          @id @default(cuid())

@@ -291,6 +291,8 @@ export default function App() {
   const [info, setInfo] = useState('');
   const [avatarFile, setAvatarFile] = useState(null);
   const [avatarUploading, setAvatarUploading] = useState(false);
+  const [publicProfile, setPublicProfile] = useState(null);
+  const [publicProfileLoading, setPublicProfileLoading] = useState(false);
 
   const [user, setUser] = useState(null);
   const [authMode, setAuthMode] = useState('login');
@@ -467,6 +469,19 @@ const removeAvatar = async () => {
   } catch (e) { setError(e.message); }
 };
 
+
+  const fetchPublicProfile = async (name) => {
+  setPublicProfileLoading(true);
+  try {
+    const res = await fetch(`${API}/users/${encodeURIComponent(name)}`);
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error);
+    setPublicProfile(data);
+    goTo('public-profile');
+  } catch (e) { setError('Profile not found: ' + e.message); }
+  finally { setPublicProfileLoading(false); }
+};
+
   const fetchSingleVideo = async (id, opts = {}) => {
   beginBar();
   try {
@@ -494,6 +509,44 @@ const removeAvatar = async () => {
 };
 
   useEffect(() => {
+
+  // Handle Google OAuth redirect: /auth/success?token=...&user=...
+if (window.location.pathname === '/auth/success') {
+  const params = new URLSearchParams(window.location.search);
+  const token = params.get('token');
+  const refreshToken = params.get('refreshToken');
+  const userStr = params.get('user');
+  const err = params.get('error');
+
+  if (err) {
+    setError('Google sign-in failed. Please try again.');
+    window.history.replaceState({}, '', '/');
+    return;
+  }
+
+  if (token && userStr) {
+    try {
+      const parsedUser = JSON.parse(decodeURIComponent(userStr));
+      localStorage.setItem('soldout_token', token);
+      if (refreshToken) localStorage.setItem('soldout_refresh', refreshToken);
+      localStorage.setItem('soldout_user', JSON.stringify(parsedUser));
+      setUser(parsedUser);
+      window.history.replaceState({}, '', '/');
+      goTo('home');
+    } catch (e) {
+      setError('Google sign-in failed: ' + e.message);
+    }
+  }
+} 
+
+// Handle public profile URL: /u/username
+if (window.location.pathname.startsWith('/u/')) {
+  const username = decodeURIComponent(window.location.pathname.slice(3));
+  fetchPublicProfile(username);
+  return;
+}
+
+    
   fetchCategories();
   fetchVideosFiltered('all', 'newest');
   const savedUser = localStorage.getItem('soldout_user');
@@ -1714,7 +1767,32 @@ onEnded={(e) => {
               </div>
             )}
 
-            {page === 'profile' && (
+            <div className="relative my-4">
+  <div className="absolute inset-0 flex items-center">
+    <div className="w-full border-t border-gray-700"></div>
+  </div>
+  <div className="relative flex justify-center text-xs">
+    <span className="bg-[#181818] px-2 text-gray-500">OR</span>
+  </div>
+</div>
+
+<button
+  type="button"
+  onClick={() => {
+    window.location.href = `${API.replace('/api', '')}/api/auth/google`;
+  }}
+  className="w-full flex items-center justify-center gap-2 bg-white hover:bg-gray-200 text-black py-2.5 rounded-full font-semibold transition"
+>
+  <svg className="w-4 h-4" viewBox="0 0 48 48">
+    <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/>
+    <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/>
+    <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/>
+    <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/>
+  </svg>
+  Continue with Google
+</button>
+
+           {page === 'profile' && (
   <div className="max-w-lg mx-auto bg-[#181818] border border-gray-800 rounded-xl p-6 animate-fadein space-y-6">
     <h1 className="text-2xl font-bold text-white">My Profile</h1>
 
@@ -1799,6 +1877,39 @@ onEnded={(e) => {
             </button>
           </form>
         </div>
+
+        {/* Danger zone — Delete Account (inside profile card, signed-in only) */}
+        <div className="border-t border-red-900/40 pt-5">
+          <h2 className="text-base font-bold text-red-400 mb-2">Delete Account</h2>
+          <p className="text-xs text-gray-400 mb-3">
+            This permanently removes your account, videos, comments, and all activity. Cannot be undone.
+          </p>
+          <button
+            onClick={async () => {
+              if (!confirm('Are you absolutely sure? This cannot be undone.')) return;
+              if (!confirm('Last chance — delete your account and all data?')) return;
+              beginBlocking();
+              try {
+                const res = await apiFetch(`/me/account`, {
+                  method: 'DELETE',
+                  headers: authHeaders()
+                });
+                const json = await res.json();
+                if (!res.ok) throw new Error(json.error);
+                localStorage.removeItem('soldout_token');
+                localStorage.removeItem('soldout_refresh');
+                localStorage.removeItem('soldout_user');
+                setUser(null);
+                setInfo('Account deleted. Goodbye!');
+                goTo('home');
+              } catch (e) { setError('Delete failed: ' + e.message); }
+              finally { endBlocking(); }
+            }}
+            className="w-full bg-red-900/60 hover:bg-red-900 text-red-200 py-2 rounded-full text-sm font-semibold transition"
+          >
+            Delete My Account
+          </button>
+        </div>
       </>
     )}
   </div>
@@ -1865,7 +1976,36 @@ onEnded={(e) => {
   </div>
 )}
 
+{page === 'public-profile' && (
+  <div className="max-w-3xl mx-auto animate-fadein">
+    {publicProfileLoading && <p className="text-gray-400">Loading profile...</p>}
+    {!publicProfileLoading && !publicProfile && <p className="text-gray-400">User not found.</p>}
+    {publicProfile && (
+      <>
+        <div className="bg-[#181818] border border-gray-800 rounded-xl p-6 mb-6 flex items-center gap-4">
+          <Avatar name={publicProfile.user.name} url={publicProfile.user.avatarUrl} size={80} />
+          <div className="min-w-0">
+            <h1 className="text-2xl font-bold text-white truncate">{publicProfile.user.name}</h1>
+            <p className="text-xs text-gray-400">
+              Joined {new Date(publicProfile.user.createdAt).toLocaleDateString()} • {publicProfile.user._count.videos} videos • {publicProfile.user._count.comments} comments
+            </p>
+          </div>
+        </div>
 
+        <h2 className="text-lg font-bold text-white mb-3">Videos</h2>
+        {publicProfile.videos.length === 0 ? (
+          <p className="text-gray-400">No videos uploaded yet.</p>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+            {publicProfile.videos.map(v => (
+              <VideoCard key={v.id} video={v} onOpen={fetchSingleVideo} />
+            ))}
+          </div>
+        )}
+      </>
+    )}
+  </div>
+)}
 
             {page === 'admin' && (
               user?.role === 'ADMIN' ? <AdminPanel /> : <p className="text-red-400">Admin access required.</p>
@@ -1947,7 +2087,8 @@ function SidebarBtn({ icon, label, active, onClick }) {
 function CommentThread({
   comment, depth, replyTo, setReplyTo, replyText, setReplyText,
   onSubmitReply, requireAuth, busy, user,
-  onLike, onDelete, onEdit, editingComment, setEditingComment
+  onLike, onDelete, onEdit, editingComment, setEditingComment,
+  onOpenProfile
 }) {
   const c = comment;
   const [collapsed, setCollapsed] = useState(false);
@@ -1962,7 +2103,17 @@ function CommentThread({
       <div className="flex items-start gap-3">
         <Avatar name={c.user?.name || c.author} url={c.user?.avatarUrl} size={32} />
         <div className="flex-1 min-w-0">
-          <p className="text-sm font-semibold text-gray-200">{c.user?.name || c.author}</p>
+          <button
+  onClick={() => {
+    if (c.user?.name && onOpenProfile) {
+      window.history.pushState({}, '', `/u/${encodeURIComponent(c.user.name)}`);
+      onOpenProfile(c.user.name);
+    }
+  }}
+  className="text-sm font-semibold text-gray-200 hover:text-red-400 text-left"
+>
+  {c.user?.name || c.author}
+</button>
           {editing ? (
             <div className="mt-1 flex gap-2">
               <input
@@ -2059,6 +2210,7 @@ function CommentThread({
               onEdit={onEdit}
               editingComment={editingComment}
               setEditingComment={setEditingComment}
+              onOpenProfile={onOpenProfile}
             />
           ))}
         </div>
