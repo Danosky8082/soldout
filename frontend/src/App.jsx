@@ -893,6 +893,23 @@ const fetchNotifications = async () => {
   } catch {}
 };
 
+  const fetchCoins = async () => {
+  if (!user) return;
+  try {
+    const res = await apiFetch(`/me/coins`, { headers: authHeaders() });
+    const data = await res.json();
+    setCoins(data.coins || 0);
+  } catch {}
+};
+
+const fetchEarnings = async () => {
+  if (!user) return;
+  try {
+    const res = await apiFetch(`/me/earnings`, { headers: authHeaders() });
+    setEarnings(await res.json());
+  } catch {}
+  };   
+  
 const markAllRead = async () => {
   try {
     await apiFetch(`/me/notifications/read-all`, { method: 'POST', headers: authHeaders() });
@@ -973,7 +990,6 @@ const removeAvatar = async () => {
     setSelectedVideo({ ...data, comments: tree, progressSec });
 if (data.user?.name) fetchFollowStatus(data.user.name);
 setViewedIds(prev => new Set(prev).add(id));
-    setViewedIds(prev => new Set(prev).add(id));
     fetchRelated(id);
     if (!opts.noNavigate) goTo('watch');
     setError('');
@@ -1023,6 +1039,7 @@ if (window.location.pathname.startsWith('/u/')) {
     fetchCategories();
     fetchVideosFiltered('all', 'newest');
     fetchShorts();
+    fetchCoins();
     
   const savedUser = localStorage.getItem('soldout_user');
   if (savedUser) {
@@ -1150,6 +1167,7 @@ const shareVideo = async (platform) => {
     if (data.refreshToken) localStorage.setItem('soldout_refresh', data.refreshToken);
     localStorage.setItem('soldout_user', JSON.stringify(data.user));
     setUser(data.user);
+    apiFetch(`/me/coins`, { headers: authHeaders() }).then(r => r.json()).then(d => setCoins(d.coins || 0)).catch(() => {});
     apiFetch(`/me/continue-watching`, { headers: { Authorization: `Bearer ${data.token}` } })
   .then(r => r.json()).then(d => setContinueWatching(Array.isArray(d) ? d : []))
   .catch(() => {});
@@ -1389,6 +1407,32 @@ const toggleWatchLater = async () => {
     setInfo(json.added ? 'Added to Watch Later' : 'Removed from Watch Later');
   } catch (e) { setError(e.message); }
   finally { endBar(); }
+};
+  
+const sendTip = async () => {
+  if (!selectedVideo?.user?.id) return;
+  if (tipAmount < 1) return setError('Minimum tip is 1 coin');
+  if (coins < tipAmount) return setError('Not enough coins');
+  beginBlocking();
+  try {
+    const res = await apiFetch(`/tips`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...authHeaders() },
+      body: JSON.stringify({
+        receiverId: selectedVideo.user.id,
+        amount: tipAmount,
+        videoId: selectedVideo.id,
+        message: tipMessage
+      })
+    });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.error);
+    setInfo(`Tipped ${tipAmount} coins to @${selectedVideo.user.name}`);
+    setTipMessage('');
+    setShowTipModal(false);
+    fetchCoins();
+  } catch (e) { setError(e.message); }
+  finally { endBlocking(); }
 };
 
 const addToPlaylist = async (playlistId) => {
@@ -1771,15 +1815,15 @@ const sortedComments = (list) => {
       </button>
 
       {notifOpen && (
-        <div className="absolute right-0 mt-2 w-[calc(100vw-2rem)] sm:w-80 max-w-[360px] bg-[#181818] border border-gray-800 rounded-xl shadow-xl z-50 max-h-[400px] overflow-hidden">
+  <div className="fixed sm:absolute left-2 right-2 sm:left-auto sm:right-0 top-16 sm:top-full sm:mt-2 sm:w-80 sm:max-w-[360px] bg-[#181818] border border-gray-800 rounded-xl shadow-xl z-[70] max-h-[70vh] sm:max-h-[400px] overflow-hidden">
           <div className="flex items-center justify-between px-3 py-2 border-b border-gray-800">
             <span className="text-sm font-bold text-white">Notifications</span>
             <button onClick={markAllRead} className="text-xs text-red-400 hover:text-red-300">Mark all read</button>
           </div>
           <div className="max-h-[340px] overflow-y-auto custom-scroll category-scroll">
-            {notifications.length === 0 ? (
-              <p className="text-xs text-gray-400 p-3">No notifications yet.</p>
-            ) : notifications.map(n => (
+            {notifications.filter(n => !n.read).length === 0 ? (
+  <p className="text-xs text-gray-400 p-3">No new notifications.</p>
+) : notifications.filter(n => !n.read).map(n => (
               <div
                 key={n.id}
                 onClick={async () => {
@@ -1792,7 +1836,7 @@ const sortedComments = (list) => {
                 }}
                 className={`px-3 py-2 border-b border-gray-800 cursor-pointer hover:bg-[#272727] ${n.read ? 'opacity-70' : ''}`}
               >
-                <p className="text-xs text-gray-200">{n.message}</p>
+                <p className="text-xs text-gray-200 break-words whitespace-pre-wrap">{n.message}</p>
                 <p className="text-[10px] text-gray-500 mt-0.5">{new Date(n.createdAt).toLocaleString()}</p>
               </div>
             ))}
@@ -1875,18 +1919,18 @@ const sortedComments = (list) => {
       </div>
 
       <SidebarBtn icon={<Home />} label="Home" active={page === 'home'} onClick={() => { goTo('home'); setMobileNavOpen(false); }} />
-      <SidebarBtn icon={<PlaySquare />} label="Shorts" active={page === 'shorts'} onClick={() => { goTo('shorts'); fetchShorts(); setMobileNavOpen(false); }} />
-      <SidebarBtn icon={<Upload />} label="Upload" active={page === 'upload'} onClick={() => { goTo('upload'); setMobileNavOpen(false); }} />
-      <SidebarBtn icon={<Clapperboard />} label="My Videos" active={page === 'my-videos'} onClick={() => { goTo('my-videos'); fetchMyVideos(); setMobileNavOpen(false); }} />
-      <SidebarBtn icon={<Clock />} label="Watch Later" active={page === 'watch-later'} onClick={() => { goTo('watch-later'); fetchMyPlaylists(); }} />
-<SidebarBtn icon={<PlaySquare />} label="Playlists" active={page === 'playlists'} onClick={() => { goTo('playlists'); fetchMyPlaylists(); }} />
-<SidebarBtn icon={<TrendingUp />} label="Earnings" active={page === 'earnings'} onClick={() => { goTo('earnings'); fetchEarnings(); fetchCoins(); }} />
-      {user?.role === 'ADMIN' && (
-        <SidebarBtn icon={<ShieldCheck />} label="Admin" active={page === 'admin'} onClick={() => { goTo('admin'); setMobileNavOpen(false); }} />
-      )}
-      {user && (
-        <SidebarBtn icon={<Pencil />} label="Profile" active={page === 'profile'} onClick={() => { goTo('profile'); setMobileNavOpen(false); }} />
-      )}
+<SidebarBtn icon={<PlaySquare />} label="Shorts" active={page === 'shorts'} onClick={() => { goTo('shorts'); fetchShorts(); setMobileNavOpen(false); }} />
+<SidebarBtn icon={<Upload />} label="Upload" active={page === 'upload'} onClick={() => { goTo('upload'); setMobileNavOpen(false); }} />
+<SidebarBtn icon={<Clapperboard />} label="My Videos" active={page === 'my-videos'} onClick={() => { goTo('my-videos'); fetchMyVideos(); setMobileNavOpen(false); }} />
+<SidebarBtn icon={<Clock />} label="Watch Later" active={page === 'watch-later'} onClick={() => { goTo('watch-later'); fetchMyPlaylists(); setMobileNavOpen(false); }} />
+<SidebarBtn icon={<PlaySquare />} label="Playlists" active={page === 'playlists'} onClick={() => { goTo('playlists'); fetchMyPlaylists(); setMobileNavOpen(false); }} />
+<SidebarBtn icon={<TrendingUp />} label="Earnings" active={page === 'earnings'} onClick={() => { goTo('earnings'); fetchEarnings(); fetchCoins(); setMobileNavOpen(false); }} />
+{user?.role === 'ADMIN' && (
+  <SidebarBtn icon={<ShieldCheck />} label="Admin" active={page === 'admin'} onClick={() => { goTo('admin'); setMobileNavOpen(false); }} />
+)}
+{user && (
+  <SidebarBtn icon={<Pencil />} label="Profile" active={page === 'profile'} onClick={() => { goTo('profile'); setMobileNavOpen(false); }} />
+)}
     </div>
   </div>
 )}
@@ -1915,18 +1959,49 @@ const sortedComments = (list) => {
 )}
 
       <div className="flex">
-        <aside className="w-56 hidden md:flex flex-col gap-1 p-3 sticky top-14 h-[calc(100vh-56px)] bg-[#181818] border-r border-gray-800">
-          <SidebarBtn icon={<Home />} label="Home" active={page === 'home'} onClick={() => goTo('home')} />
-          <SidebarBtn icon={<PlaySquare />} label="Shorts" active={page === 'shorts'} onClick={() => { goTo('shorts'); fetchShorts(); }} />
-          <SidebarBtn icon={<Compass />} label="Explore" />
-          <SidebarBtn icon={<Upload />} label="Upload Video" active={page === 'upload'} onClick={() => goTo('upload')} />
-          <SidebarBtn icon={<MessageSquare />} label="Comments" />
-          <SidebarBtn
-  icon={<Clapperboard />}
-  label="My Videos"
-  active={page === 'my-videos'}
-  onClick={() => { goTo('my-videos'); fetchMyVideos(); }}
-/>
+       <aside className="w-56 hidden md:flex flex-col gap-1 p-3 sticky top-14 h-[calc(100vh-56px)] bg-[#181818] border-r border-gray-800">
+  <SidebarBtn icon={<Home />} label="Home" active={page === 'home'} onClick={() => goTo('home')} />
+  <SidebarBtn icon={<PlaySquare />} label="Shorts" active={page === 'shorts'} onClick={() => { goTo('shorts'); fetchShorts(); }} />
+  <SidebarBtn icon={<Upload />} label="Upload Video" active={page === 'upload'} onClick={() => goTo('upload')} />
+  <SidebarBtn icon={<Clapperboard />} label="My Videos" active={page === 'my-videos'} onClick={() => { goTo('my-videos'); fetchMyVideos(); }} />
+  <SidebarBtn icon={<Clock />} label="Watch Later" active={page === 'watch-later'} onClick={() => { goTo('watch-later'); fetchMyPlaylists(); }} />
+  <SidebarBtn icon={<PlaySquare />} label="Playlists" active={page === 'playlists'} onClick={() => { goTo('playlists'); fetchMyPlaylists(); }} />
+  <SidebarBtn icon={<TrendingUp />} label="Earnings" active={page === 'earnings'} onClick={() => { goTo('earnings'); fetchEarnings(); fetchCoins(); }} />
+  {user?.role === 'ADMIN' && (
+    <SidebarBtn icon={<ShieldCheck />} label="Admin Review" active={page === 'admin'} onClick={() => goTo('admin')} />
+  )}
+  {user && (
+    <SidebarBtn icon={<Pencil />} label="Profile" active={page === 'profile'} onClick={() => goTo('profile')} />
+  )}
+</aside>
+
+{page === 'watch-later' && (
+  <div className="animate-fadein">
+    <div className="flex items-center gap-3 mb-5">
+      <Clock className="w-6 h-6 text-amber-500" />
+      <h1 className="text-2xl font-bold text-white">Watch Later</h1>
+    </div>
+    {!user ? (
+      <p className="text-gray-400">Sign in to use Watch Later.</p>
+    ) : (() => {
+      const wl = myPlaylists.find(p => p.isWatchLater);
+      if (!wl) return <EmptyState icon={<Clock className="w-12 h-12" />} title="Loading..." subtitle="Watch Later is being prepared." />;
+      if ((wl._count?.items || 0) === 0) return <EmptyState icon={<Clock className="w-12 h-12" />} title="Nothing in Watch Later" subtitle="Tap Watch Later on any video to save it here." />;
+      return (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+          {(wl.items || []).map(it => (
+            <div key={it.id} onClick={() => fetchSingleVideo(it.video?.id || it.videoId)} className="cursor-pointer group">
+              <div className="relative rounded-xl overflow-hidden aspect-video bg-black">
+                <img src={it.video?.thumbnailUrl} alt={it.video?.title} className="w-full h-full object-cover group-hover:scale-105 transition" />
+              </div>
+              <p className="font-semibold mt-2 line-clamp-2 text-sm text-gray-100">{it.video?.title}</p>
+            </div>
+          ))}
+        </div>
+      );
+    })()}
+  </div>
+)}
 
 {page === 'playlists' && (
   <div className="animate-fadein">
@@ -1939,7 +2014,9 @@ const sortedComments = (list) => {
         {myPlaylists.map(p => (
           <div key={p.id} className="bg-[#181818] border border-gray-800 rounded-xl p-4">
             <div className="flex justify-between items-start mb-2">
-              <h3 className="font-bold text-white">{p.name} {p.isWatchLater && <span className="text-xs text-amber-400">(auto)</span>}</h3>
+              <h3 className="font-bold text-white">
+                {p.name} {p.isWatchLater && <span className="text-xs text-amber-400">(auto)</span>}
+              </h3>
               {!p.isWatchLater && (
                 <button
                   onClick={async () => {
@@ -1956,7 +2033,7 @@ const sortedComments = (list) => {
             <p className="text-xs text-gray-400 mb-3">{p._count?.items || 0} videos</p>
             <div className="grid grid-cols-2 gap-1 mb-3">
               {(p.items || []).slice(0, 4).map(it => (
-                <img key={it.id} src={it.video.thumbnailUrl} alt={it.video.title} className="rounded aspect-video object-cover" />
+                <img key={it.id} src={it.video?.thumbnailUrl} alt={it.video?.title} className="rounded aspect-video object-cover" />
               ))}
             </div>
             <button
@@ -2012,10 +2089,6 @@ const sortedComments = (list) => {
     )}
   </div>
 )}
-          {user?.role === 'ADMIN' && (
-            <SidebarBtn icon={<ShieldCheck />} label="Admin Review" active={page === 'admin'} onClick={() => goTo('admin')} />
-          )}
-        </aside>
 
         <main className="flex-1 min-w-0 p-3 sm:p-4 md:p-6 max-w-[1400px] mx-auto w-full overflow-x-hidden pb-20 md:pb-6">
           <FadeIn keyId={pageKey}>
