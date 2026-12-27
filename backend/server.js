@@ -393,6 +393,23 @@ const commentsWithLikes = comments.map(c => ({
   likedByMe: Array.isArray(c.likes) && c.likes.length > 0
 }));
 
+        // Watch Later / playlist state for the current user
+    let inWatchLater = false;
+    let userPlaylists = [];
+    if (req.user) {
+      const wl = await prisma.playlist.findFirst({ where: { userId: req.user.id, isWatchLater: true } });
+      if (wl) {
+        const item = await prisma.playlistItem.findUnique({
+          where: { playlistId_videoId: { playlistId: wl.id, videoId: video.id } }
+        });
+        inWatchLater = !!item;
+      }
+      userPlaylists = await prisma.playlist.findMany({
+        where: { userId: req.user.id, isWatchLater: false },
+        select: { id: true, name: true }
+      });
+    }
+
     res.json({
   ...video,
   comments: commentsWithLikes,
@@ -1814,6 +1831,237 @@ app.delete('/api/admin/categories/:id', adminRequired, async (req, res) => {
   try {
     await prisma.category.delete({ where: { id: req.params.id } });
     res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ---------- PLAYLISTS ----------
+// Auto-create "Watch Later" playlist for user if not exists
+async function ensureWatchLater(userId) {
+  let wl = await prisma.playlist.findFirst({ where: { userId, isWatchLater: true } });
+  if (!wl) {
+    wl = await prisma.playlist.create({
+      data: { name: 'Watch Later', userId, isWatchLater: true }
+    });
+  }
+  return wl;
+}
+
+// GET my playlists
+app.get('/api/me/playlists', authRequired, async (req, res) => {
+  try {
+    await ensureWatchLater(req.user.id);
+    const playlists = await prisma.playlist.findMany({
+      where: { userId: req.user.id },
+      orderBy: [{ isWatchLater: 'desc' }, { createdAt: 'desc' }],
+      include: {
+        _count: { select: { items: true } },
+        items: {
+          take: 4,
+          orderBy: { addedAt: 'desc' },
+          include: { video: { select: { thumbnailUrl: true, title: true } } }
+        }
+      }
+    });
+    res.json(playlists);
+  } catch (err) {
+    console.error('GET playlists failed:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// POST create playlist
+app.post('/api/me/playlists', authRequired, async (req, res) => {
+  try {
+    const { name, description } = req.body;
+    if (!name || !name.trim()) return res.status(400).json({ error: 'Name required' });
+    const playlist = await prisma.playlist.create({
+      data: { name: name.trim(), description: description || null, userId: req.user.id }
+    });
+    res.status(201).json(playlist);
+  } catch (err) {
+    console.error('CREATE playlist failed:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// DELETE playlist
+app.delete('/api/me/playlists/:id', authRequired, async (req, res) => {
+  try {
+    const pl = await prisma.playlist.findUnique({ where: { id: req.params.id } });
+    if (!pl) return res.status(404).json({ error: 'Playlist not found' });
+    if (pl.userId !== req.user.id) return res.status(403).json({ error: 'Not allowed' });
+    if (pl.isWatchLater) return res.status(400).json({ error: 'Cannot delete Watch Later' });
+    await prisma.playlist.delete({ where: { id: req.params.id } });
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('DELETE playlist failed:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// GET playlist with items
+app.get('/api/playlists/:id', authRequired, async (req, res) => {
+  try {
+    const pl = await prisma.playlist.findUnique({
+      where: { id: req.params.id },
+      include: {
+        items: {
+          orderBy: { addedAt: 'desc' },
+          include: {
+            video: {
+              include: {
+                user: { select: { id: true, name: true, avatarUrl: true } },
+                _count: { select: { likes: true, comments: true, soundtracks: true } }
+              }
+            }
+          }
+        }
+      }
+    });
+    if (!pl) return res.status(404).json({ error: 'Playlist not found' });
+    if (pl.userId !== req.user.id) return res.status(403).json({ error: 'Not allowed' });
+    res.json(pl);
+  } catch (err) {
+    console.error('GET playlist failed:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// POST add video to a playlist (idempotent)
+app.post('/api/playlists/:id/items', authRequired, async (req, res) => {
+  try {
+    const { videoId } = req.body;
+    if (!videoId) return res.status(400).json({ error: 'videoId required' });
+    const pl = await prisma.playlist.findUnique({ where: { id: req.params.id } });
+    if (!pl) return res.status(404).json({ error: 'Playlist not found' });
+    if (pl.userId !== req.user.id) return res.status(403).json({ error: 'Not allowed' });
+
+    await prisma.playlistItem.upsert({
+      where: { playlistId_videoId: { playlistId: pl.id, videoId } },
+      update: {},
+      create: { playlistId: pl.id, videoId }
+    });
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('ADD to playlist failed:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// DELETE remove item
+app.delete('/api/playlists/:id/items/:videoId', authRequired, async (req, res) => {
+  try {
+    const pl = await prisma.playlist.findUnique({ where: { id: req.params.id } });
+    if (!pl) return res.status(404).json({ error: 'Playlist not found' });
+    if (pl.userId !== req.user.id) return res.status(403).json({ error: 'Not allowed' });
+    await prisma.playlistItem.deleteMany({
+      where: { playlistId: pl.id, videoId: req.params.videoId }
+    });
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('REMOVE from playlist failed:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+
+
+// Quick toggle Watch Later
+app.post('/api/videos/:id/watch-later', authRequired, async (req, res) => {
+  try {
+    const wl = await ensureWatchLater(req.user.id);
+    const existing = await prisma.playlistItem.findUnique({
+      where: { playlistId_videoId: { playlistId: wl.id, videoId: req.params.id } }
+    });
+    if (existing) {
+      await prisma.playlistItem.delete({ where: { id: existing.id } });
+      return res.json({ added: false });
+    }
+    await prisma.playlistItem.create({ data: { playlistId: wl.id, videoId: req.params.id } });
+    res.json({ added: true });
+  } catch (err) {
+    console.error('WATCH LATER failed:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ---------- TIPS ----------
+app.get('/api/me/coins', authRequired, async (req, res) => {
+  const user = await prisma.user.findUnique({
+    where: { id: req.user.id },
+    select: { coins: true }
+  });
+  res.json({ coins: user?.coins || 0 });
+});
+
+// Send a tip
+app.post('/api/tips', authRequired, async (req, res) => {
+  try {
+    const { receiverId, amount, videoId, message } = req.body;
+    const amt = Number(amount);
+    if (!receiverId || !amt || amt < 1) return res.status(400).json({ error: 'Invalid amount' });
+    if (receiverId === req.user.id) return res.status(400).json({ error: 'Cannot tip yourself' });
+
+    const sender = await prisma.user.findUnique({ where: { id: req.user.id } });
+    if (!sender) return res.status(404).json({ error: 'Sender not found' });
+    if (sender.coins < amt) return res.status(400).json({ error: 'Not enough coins' });
+
+    // Transaction: deduct sender, add receiver, log tip
+    await prisma.$transaction([
+      prisma.user.update({ where: { id: sender.id }, data: { coins: { decrement: amt } } }),
+      prisma.user.update({ where: { id: receiverId }, data: { coins: { increment: amt } } }),
+      prisma.tip.create({
+        data: {
+          senderId: sender.id,
+          receiverId,
+          amount: amt,
+          message: message || null,
+          videoId: videoId || null
+        }
+      })
+    ]);
+
+    await notify(receiverId, 'NEW_TIP', `${req.user.name} tipped you ${amt} coins!${message ? ' "' + message + '"' : ''}`, videoId || null);
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('TIP failed:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Creator earnings (received tips)
+app.get('/api/me/earnings', authRequired, async (req, res) => {
+  try {
+    const tips = await prisma.tip.findMany({
+      where: { receiverId: req.user.id },
+      orderBy: { createdAt: 'desc' },
+      include: {
+        sender: { select: { id: true, name: true, avatarUrl: true } },
+        video: { select: { id: true, title: true } }
+      }
+    });
+    const total = tips.reduce((s, t) => s + t.amount, 0);
+    res.json({ tips, total });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Admin: grant coins to any user
+app.post('/api/admin/users/:id/coins', adminRequired, async (req, res) => {
+  try {
+    const { amount, reason } = req.body;
+    const amt = Number(amount);
+    if (!amt || amt < 1) return res.status(400).json({ error: 'Invalid amount' });
+    const user = await prisma.user.update({
+      where: { id: req.params.id },
+      data: { coins: { increment: amt } },
+      select: { id: true, name: true, email: true, coins: true }
+    });
+    await notify(req.params.id, 'COINS_GRANTED', `You received ${amt} coins${reason ? ': ' + reason : ''}`);
+    res.json(user);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

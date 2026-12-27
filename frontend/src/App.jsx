@@ -676,6 +676,16 @@ const [changePw, setChangePw] = useState({ current: '', next: '' });
 const [changePwBusy, setChangePwBusy] = useState(false);
 const [forgotEmail, setForgotEmail] = useState('');
 
+const [myPlaylists, setMyPlaylists] = useState([]);
+const [showPlaylistPicker, setShowPlaylistPicker] = useState(false);
+const [newPlaylistName, setNewPlaylistName] = useState('');
+
+const [coins, setCoins] = useState(0);
+const [tipAmount, setTipAmount] = useState(5);
+const [tipMessage, setTipMessage] = useState('');
+const [showTipModal, setShowTipModal] = useState(false);
+const [earnings, setEarnings] = useState({ tips: [], total: 0 });
+
   const [searchSuggestions, setSearchSuggestions] = useState({ videos: [], soundtracks: [], creators: [] });
 const [showSuggestions, setShowSuggestions] = useState(false);
 const [recentSearches, setRecentSearches] = useState(() => {
@@ -1357,6 +1367,60 @@ const selectCategory = (slug) => {
   }
 };
 
+const fetchMyPlaylists = async () => {
+  if (!user) return;
+  try {
+    const res = await apiFetch(`/me/playlists`, { headers: authHeaders() });
+    const data = await res.json();
+    setMyPlaylists(Array.isArray(data) ? data : []);
+  } catch {}
+};
+
+const toggleWatchLater = async () => {
+  if (!requireAuth('save to Watch Later')) return;
+  beginBar();
+  try {
+    const res = await apiFetch(`/videos/${selectedVideo.id}/watch-later`, {
+      method: 'POST', headers: authHeaders()
+    });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.error);
+    setSelectedVideo(prev => ({ ...prev, inWatchLater: json.added }));
+    setInfo(json.added ? 'Added to Watch Later' : 'Removed from Watch Later');
+  } catch (e) { setError(e.message); }
+  finally { endBar(); }
+};
+
+const addToPlaylist = async (playlistId) => {
+  try {
+    const res = await apiFetch(`/playlists/${playlistId}/items`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...authHeaders() },
+      body: JSON.stringify({ videoId: selectedVideo.id })
+    });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.error);
+    setInfo('Added to playlist');
+    setShowPlaylistPicker(false);
+  } catch (e) { setError(e.message); }
+};
+
+const createPlaylist = async (e) => {
+  e.preventDefault();
+  if (!newPlaylistName.trim()) return;
+  try {
+    const res = await apiFetch(`/me/playlists`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...authHeaders() },
+      body: JSON.stringify({ name: newPlaylistName })
+    });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.error);
+    setNewPlaylistName('');
+    await fetchMyPlaylists();
+  } catch (e) { setError(e.message); }
+};
+
   // ---------- COMMENTS (local update, no page reset) ----------
   const postComment = async (e, parentId = null) => {
     e.preventDefault();
@@ -1738,6 +1802,12 @@ const sortedComments = (list) => {
     </div>
   )}
 
+  {user && (
+  <div className="hidden sm:flex items-center gap-1 bg-amber-900/40 border border-amber-700/50 text-amber-300 px-2 py-1 rounded-full text-xs font-semibold">
+    🪙 {coins}
+  </div>
+)}
+
   {user?.role === 'ADMIN' && (
     <button
       onClick={() => goTo('admin')}
@@ -1808,6 +1878,9 @@ const sortedComments = (list) => {
       <SidebarBtn icon={<PlaySquare />} label="Shorts" active={page === 'shorts'} onClick={() => { goTo('shorts'); fetchShorts(); setMobileNavOpen(false); }} />
       <SidebarBtn icon={<Upload />} label="Upload" active={page === 'upload'} onClick={() => { goTo('upload'); setMobileNavOpen(false); }} />
       <SidebarBtn icon={<Clapperboard />} label="My Videos" active={page === 'my-videos'} onClick={() => { goTo('my-videos'); fetchMyVideos(); setMobileNavOpen(false); }} />
+      <SidebarBtn icon={<Clock />} label="Watch Later" active={page === 'watch-later'} onClick={() => { goTo('watch-later'); fetchMyPlaylists(); }} />
+<SidebarBtn icon={<PlaySquare />} label="Playlists" active={page === 'playlists'} onClick={() => { goTo('playlists'); fetchMyPlaylists(); }} />
+<SidebarBtn icon={<TrendingUp />} label="Earnings" active={page === 'earnings'} onClick={() => { goTo('earnings'); fetchEarnings(); fetchCoins(); }} />
       {user?.role === 'ADMIN' && (
         <SidebarBtn icon={<ShieldCheck />} label="Admin" active={page === 'admin'} onClick={() => { goTo('admin'); setMobileNavOpen(false); }} />
       )}
@@ -1854,6 +1927,91 @@ const sortedComments = (list) => {
   active={page === 'my-videos'}
   onClick={() => { goTo('my-videos'); fetchMyVideos(); }}
 />
+
+{page === 'playlists' && (
+  <div className="animate-fadein">
+    <div className="flex items-center gap-3 mb-5">
+      <PlaySquare className="w-6 h-6 text-red-500" />
+      <h1 className="text-2xl font-bold text-white">My Playlists</h1>
+    </div>
+    {!user ? <p className="text-gray-400">Sign in to see playlists.</p> : (
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+        {myPlaylists.map(p => (
+          <div key={p.id} className="bg-[#181818] border border-gray-800 rounded-xl p-4">
+            <div className="flex justify-between items-start mb-2">
+              <h3 className="font-bold text-white">{p.name} {p.isWatchLater && <span className="text-xs text-amber-400">(auto)</span>}</h3>
+              {!p.isWatchLater && (
+                <button
+                  onClick={async () => {
+                    if (!confirm(`Delete playlist "${p.name}"?`)) return;
+                    await apiFetch(`/me/playlists/${p.id}`, { method: 'DELETE', headers: authHeaders() });
+                    fetchMyPlaylists();
+                  }}
+                  className="text-red-400 hover:text-red-300 text-xs"
+                >
+                  Delete
+                </button>
+              )}
+            </div>
+            <p className="text-xs text-gray-400 mb-3">{p._count?.items || 0} videos</p>
+            <div className="grid grid-cols-2 gap-1 mb-3">
+              {(p.items || []).slice(0, 4).map(it => (
+                <img key={it.id} src={it.video.thumbnailUrl} alt={it.video.title} className="rounded aspect-video object-cover" />
+              ))}
+            </div>
+            <button
+              onClick={async () => {
+                const res = await apiFetch(`/playlists/${p.id}`, { headers: authHeaders() });
+                const data = await res.json();
+                if (data.items?.length) fetchSingleVideo(data.items[0].video.id);
+              }}
+              className="w-full text-xs bg-red-600 hover:bg-red-700 text-white py-1.5 rounded-full font-semibold"
+            >
+              Open playlist
+            </button>
+          </div>
+        ))}
+      </div>
+    )}
+  </div>
+)}
+
+{page === 'earnings' && (
+  <div className="animate-fadein max-w-2xl mx-auto">
+    <div className="flex items-center gap-3 mb-5">
+      <TrendingUp className="w-6 h-6 text-amber-500" />
+      <h1 className="text-2xl font-bold text-white">Creator Earnings</h1>
+    </div>
+    <div className="grid grid-cols-2 gap-3 mb-6">
+      <div className="bg-[#181818] border border-gray-800 rounded-xl p-4">
+        <p className="text-[10px] text-gray-400 uppercase">Balance</p>
+        <p className="text-2xl font-bold text-amber-400">🪙 {coins}</p>
+      </div>
+      <div className="bg-[#181818] border border-gray-800 rounded-xl p-4">
+        <p className="text-[10px] text-gray-400 uppercase">Total Tips Received</p>
+        <p className="text-2xl font-bold text-green-400">{earnings.total || 0}</p>
+      </div>
+    </div>
+    <h2 className="font-bold text-white mb-2">Recent tips</h2>
+    {earnings.tips.length === 0 ? (
+      <p className="text-gray-400 text-sm">No tips received yet.</p>
+    ) : (
+      <div className="space-y-2">
+        {earnings.tips.map(t => (
+          <div key={t.id} className="bg-[#181818] border border-gray-800 rounded-lg p-3 flex items-center gap-3">
+            <Avatar name={t.sender.name} url={t.sender.avatarUrl} size={32} />
+            <div className="flex-1 min-w-0">
+              <p className="text-sm font-semibold text-white">{t.sender.name} tipped <span className="text-amber-400">{t.amount} coins</span></p>
+              {t.message && <p className="text-xs text-gray-400 italic">"{t.message}"</p>}
+              {t.video && <p className="text-[10px] text-gray-500">on "{t.video.title}"</p>}
+            </div>
+            <span className="text-xs text-gray-500">{new Date(t.createdAt).toLocaleString()}</span>
+          </div>
+        ))}
+      </div>
+    )}
+  </div>
+)}
           {user?.role === 'ADMIN' && (
             <SidebarBtn icon={<ShieldCheck />} label="Admin Review" active={page === 'admin'} onClick={() => goTo('admin')} />
           )}
@@ -2137,6 +2295,22 @@ const sortedComments = (list) => {
   <ThumbsUp className={`w-4 h-4 ${likePulse ? 'like-heart' : ''}`} /> {selectedVideo._count?.likes || 0}
 </button>
       </div>
+
+      <button
+  onClick={toggleWatchLater}
+  className={`flex items-center gap-1 px-3 py-1.5 rounded-full text-sm transition shrink-0 ${selectedVideo.inWatchLater ? 'bg-amber-600 text-white' : 'bg-[#272727] text-gray-200 hover:bg-gray-700'}`}
+  title="Watch Later"
+>
+  <Clock className="w-4 h-4" /> {selectedVideo.inWatchLater ? 'Saved' : 'Watch Later'}
+</button>
+
+<button
+  onClick={() => { if (!requireAuth('save to playlist')) return; fetchMyPlaylists(); setShowPlaylistPicker(true); }}
+  className="flex items-center gap-1 px-3 py-1.5 rounded-full text-sm bg-[#272727] hover:bg-gray-700 text-gray-200 transition shrink-0"
+  title="Add to playlist"
+>
+  <Plus className="w-4 h-4" /> Playlist
+</button>
 
 {selectedVideo.user && user?.id !== selectedVideo.user.id && (
   <div className="flex items-center gap-3">
@@ -2919,6 +3093,7 @@ const sortedComments = (list) => {
           <div className="min-w-0">
             <p className="text-base sm:text-lg font-bold text-white truncate">{user.name}</p>
             <p className="text-xs text-gray-400 truncate">{user.email} • {user.role}</p>
+            <p className="text-xs text-gray-400">... • 🪙 {u.coins || 0}</p>
             {!user.emailVerified && !user.googleId && (
               <p className="text-[11px] text-amber-400 mt-1">Email not verified</p>
             )}
@@ -3199,6 +3374,79 @@ const sortedComments = (list) => {
   >
     <ArrowUpDown className="w-4 h-4 rotate-180" />
   </button>
+)}
+
+      {showPlaylistPicker && (
+  <div className="fixed inset-0 z-[95] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4" onClick={() => setShowPlaylistPicker(false)}>
+    <div className="bg-[#181818] border border-gray-800 rounded-xl p-5 max-w-sm w-full space-y-3" onClick={(e) => e.stopPropagation()}>
+      <h3 className="font-bold text-white">Add to playlist</h3>
+      <div className="space-y-2 max-h-[300px] overflow-y-auto">
+        {myPlaylists.filter(p => !p.isWatchLater).map(p => (
+          <button
+            key={p.id}
+            onClick={() => addToPlaylist(p.id)}
+            className="w-full text-left px-3 py-2 rounded-lg bg-[#121212] hover:bg-[#272727] text-sm text-gray-200 border border-gray-800"
+          >
+            {p.name} <span className="text-xs text-gray-500">({p._count?.items || 0})</span>
+          </button>
+        ))}
+        {myPlaylists.filter(p => !p.isWatchLater).length === 0 && (
+          <p className="text-xs text-gray-500">No playlists yet — create one below.</p>
+        )}
+      </div>
+
+      {showTipModal && selectedVideo?.user && (
+  <div className="fixed inset-0 z-[95] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4" onClick={() => setShowTipModal(false)}>
+    <div className="bg-[#181818] border border-gray-800 rounded-xl p-5 max-w-sm w-full space-y-3" onClick={(e) => e.stopPropagation()}>
+      <h3 className="font-bold text-white flex items-center gap-2">
+        🪙 Tip @{selectedVideo.user.name}
+      </h3>
+      <p className="text-xs text-gray-400">You have <b className="text-amber-400">{coins} coins</b></p>
+      <div className="flex gap-2">
+        {[1, 5, 10, 25, 50].map(a => (
+          <button
+            key={a}
+            onClick={() => setTipAmount(a)}
+            className={`flex-1 py-2 rounded-lg text-sm font-semibold transition ${tipAmount === a ? 'bg-amber-600 text-white' : 'bg-[#272727] text-gray-300 hover:bg-gray-700'}`}
+          >
+            {a}
+          </button>
+        ))}
+      </div>
+      <input
+        type="number"
+        min="1"
+        value={tipAmount}
+        onChange={(e) => setTipAmount(Number(e.target.value) || 1)}
+        className="w-full bg-[#121212] border border-gray-700 p-2 rounded-lg text-sm text-gray-100"
+      />
+      <textarea
+        value={tipMessage}
+        onChange={(e) => setTipMessage(e.target.value)}
+        placeholder="Optional message..."
+        rows={2}
+        className="w-full bg-[#121212] border border-gray-700 p-2 rounded-lg text-sm text-gray-100"
+      />
+      <div className="flex gap-2 justify-end pt-2">
+        <button onClick={() => setShowTipModal(false)} className="px-4 py-1.5 rounded-full text-sm bg-[#272727] text-gray-200">Cancel</button>
+        <button onClick={sendTip} className="px-4 py-1.5 rounded-full text-sm bg-amber-600 hover:bg-amber-700 text-white font-semibold">Send {tipAmount} coins</button>
+      </div>
+    </div>
+  </div>
+)}
+
+            
+      <form onSubmit={createPlaylist} className="flex gap-2 pt-2 border-t border-gray-800">
+        <input
+          value={newPlaylistName}
+          onChange={(e) => setNewPlaylistName(e.target.value)}
+          placeholder="New playlist name"
+          className="flex-1 bg-[#121212] border border-gray-700 p-2 rounded-lg text-sm text-gray-100"
+        />
+        <button type="submit" className="bg-red-600 hover:bg-red-700 text-white px-3 py-2 rounded-full text-sm font-semibold">Create</button>
+      </form>
+    </div>
+  </div>
 )}
 
       <style>{`
@@ -3615,6 +3863,26 @@ function AdminPanel() {
     </div>
   );
 }
+
+<button
+  onClick={async () => {
+    const amount = prompt('Grant how many coins?');
+    if (!amount) return;
+    const reason = prompt('Reason (optional)?') || '';
+    const res = await apiFetch(`/admin/users/${u.id}/coins`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...authHeaders() },
+      body: JSON.stringify({ amount: Number(amount), reason })
+    });
+    const json = await res.json();
+    if (!res.ok) { alert(json.error); return; }
+    alert(`Granted ${amount} coins to ${json.name}`);
+    await load();
+  }}
+  className="flex items-center gap-1 bg-amber-600 hover:bg-amber-700 text-white px-3 py-1.5 rounded-full text-xs font-semibold transition"
+>
+  🪙 Grant coins
+</button>
 
 function AdminReview() {
   const [status, setStatus] = useState('PENDING');
