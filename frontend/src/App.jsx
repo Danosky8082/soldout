@@ -940,19 +940,26 @@ function urlBase64ToUint8Array(base64String) {
 
 const registerPush = async () => {
   if (!user) return;
+
+  // 1. Check support FIRST
   if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
     setError('Push notifications are not supported in this browser');
     return;
   }
+
+  // 2. Request permission SYNCHRONOUSLY (no await before this!)
+  //    This must be the first thing that happens after the click.
+  const permission = await Notification.requestPermission();
+
+  if (permission !== 'granted') {
+    setError('Notifications permission denied. Please enable it in your browser settings.');
+    return;
+  }
+
+  // 3. Only AFTER permission is granted, do the async work
   try {
     const reg = await navigator.serviceWorker.register('/sw.js');
     await navigator.serviceWorker.ready;
-
-    const permission = await Notification.requestPermission();
-    if (permission !== 'granted') {
-      setError('Notifications permission denied');
-      return;
-    }
 
     const keyRes = await fetch(`${API}/push/public-key`);
     const { publicKey } = await keyRes.json();
