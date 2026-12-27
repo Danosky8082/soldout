@@ -410,11 +410,13 @@ const commentsWithLikes = comments.map(c => ({
       });
     }
 
-    res.json({
-  ...video,
-  comments: commentsWithLikes,
-  likedByMe: Array.isArray(video.likes) && video.likes.length > 0
-});
+     res.json({
+      ...video,
+      comments: commentsWithLikes,
+      likedByMe: Array.isArray(video.likes) && video.likes.length > 0,
+      inWatchLater,
+      userPlaylists
+    });
   } catch (err) {
     console.error('GET /api/videos/:id failed:', err);
     res.status(500).json({ error: err.message });

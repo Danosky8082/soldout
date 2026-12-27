@@ -3093,7 +3093,7 @@ const sortedComments = (list) => {
           <div className="min-w-0">
             <p className="text-base sm:text-lg font-bold text-white truncate">{user.name}</p>
             <p className="text-xs text-gray-400 truncate">{user.email} • {user.role}</p>
-            <p className="text-xs text-gray-400">... • 🪙 {u.coins || 0}</p>
+            <p className="text-xs text-gray-400">... • 🪙 {user.coins || 0}</p>
             {!user.emailVerified && !user.googleId && (
               <p className="text-[11px] text-amber-400 mt-1">Email not verified</p>
             )}
@@ -3377,8 +3377,14 @@ const sortedComments = (list) => {
 )}
 
       {showPlaylistPicker && (
-  <div className="fixed inset-0 z-[95] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4" onClick={() => setShowPlaylistPicker(false)}>
-    <div className="bg-[#181818] border border-gray-800 rounded-xl p-5 max-w-sm w-full space-y-3" onClick={(e) => e.stopPropagation()}>
+  <div
+    className="fixed inset-0 z-[95] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4"
+    onClick={() => setShowPlaylistPicker(false)}
+  >
+    <div
+      className="bg-[#181818] border border-gray-800 rounded-xl p-5 max-w-sm w-full space-y-3"
+      onClick={(e) => e.stopPropagation()}
+    >
       <h3 className="font-bold text-white">Add to playlist</h3>
       <div className="space-y-2 max-h-[300px] overflow-y-auto">
         {myPlaylists.filter(p => !p.isWatchLater).map(p => (
@@ -3394,10 +3400,30 @@ const sortedComments = (list) => {
           <p className="text-xs text-gray-500">No playlists yet — create one below.</p>
         )}
       </div>
+      <form onSubmit={createPlaylist} className="flex gap-2 pt-2 border-t border-gray-800">
+        <input
+          value={newPlaylistName}
+          onChange={(e) => setNewPlaylistName(e.target.value)}
+          placeholder="New playlist name"
+          className="flex-1 bg-[#121212] border border-gray-700 p-2 rounded-lg text-sm text-gray-100"
+        />
+        <button type="submit" className="bg-red-600 hover:bg-red-700 text-white px-3 py-2 rounded-full text-sm font-semibold">
+          Create
+        </button>
+      </form>
+    </div>
+  </div>
+)}
 
-      {showTipModal && selectedVideo?.user && (
-  <div className="fixed inset-0 z-[95] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4" onClick={() => setShowTipModal(false)}>
-    <div className="bg-[#181818] border border-gray-800 rounded-xl p-5 max-w-sm w-full space-y-3" onClick={(e) => e.stopPropagation()}>
+{showTipModal && selectedVideo?.user && (
+  <div
+    className="fixed inset-0 z-[95] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4"
+    onClick={() => setShowTipModal(false)}
+  >
+    <div
+      className="bg-[#181818] border border-gray-800 rounded-xl p-5 max-w-sm w-full space-y-3"
+      onClick={(e) => e.stopPropagation()}
+    >
       <h3 className="font-bold text-white flex items-center gap-2">
         🪙 Tip @{selectedVideo.user.name}
       </h3>
@@ -3431,20 +3457,6 @@ const sortedComments = (list) => {
         <button onClick={() => setShowTipModal(false)} className="px-4 py-1.5 rounded-full text-sm bg-[#272727] text-gray-200">Cancel</button>
         <button onClick={sendTip} className="px-4 py-1.5 rounded-full text-sm bg-amber-600 hover:bg-amber-700 text-white font-semibold">Send {tipAmount} coins</button>
       </div>
-    </div>
-  </div>
-)}
-
-            
-      <form onSubmit={createPlaylist} className="flex gap-2 pt-2 border-t border-gray-800">
-        <input
-          value={newPlaylistName}
-          onChange={(e) => setNewPlaylistName(e.target.value)}
-          placeholder="New playlist name"
-          className="flex-1 bg-[#121212] border border-gray-700 p-2 rounded-lg text-sm text-gray-100"
-        />
-        <button type="submit" className="bg-red-600 hover:bg-red-700 text-white px-3 py-2 rounded-full text-sm font-semibold">Create</button>
-      </form>
     </div>
   </div>
 )}
@@ -3864,25 +3876,7 @@ function AdminPanel() {
   );
 }
 
-<button
-  onClick={async () => {
-    const amount = prompt('Grant how many coins?');
-    if (!amount) return;
-    const reason = prompt('Reason (optional)?') || '';
-    const res = await apiFetch(`/admin/users/${u.id}/coins`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...authHeaders() },
-      body: JSON.stringify({ amount: Number(amount), reason })
-    });
-    const json = await res.json();
-    if (!res.ok) { alert(json.error); return; }
-    alert(`Granted ${amount} coins to ${json.name}`);
-    await load();
-  }}
-  className="flex items-center gap-1 bg-amber-600 hover:bg-amber-700 text-white px-3 py-1.5 rounded-full text-xs font-semibold transition"
->
-  🪙 Grant coins
-</button>
+
 
 function AdminReview() {
   const [status, setStatus] = useState('PENDING');
@@ -4140,6 +4134,26 @@ function AdminUsers() {
                 </button>
               )}
 
+              <button
+  onClick={async () => {
+    const amount = prompt('Grant how many coins?');
+    if (!amount) return;
+    const reason = prompt('Reason (optional)?') || '';
+    const res = await apiFetch(`/admin/users/${u.id}/coins`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...authHeaders() },
+      body: JSON.stringify({ amount: Number(amount), reason })
+    });
+    const json = await res.json();
+    if (!res.ok) { alert(json.error); return; }
+    alert(`Granted ${amount} coins to ${json.name}`);
+    await load();
+  }}
+  className="flex items-center gap-1 bg-amber-600 hover:bg-amber-700 text-white px-3 py-1.5 rounded-full text-xs font-semibold transition"
+>
+  🪙 Grant coins
+</button>
+
               <button onClick={() => action(u.id, '', 'DELETE')} className="flex items-center gap-1 bg-red-600 hover:bg-red-700 text-white px-3 py-1.5 rounded-full text-xs font-semibold transition">
                 <Trash2 className="w-3.5 h-3.5" /> Delete
               </button>
@@ -4359,22 +4373,6 @@ function AdminReports() {
   );
 }
 
-const saveEditUser = async (e) => {
-  e.preventDefault();
-  setEditBusy(true);
-  try {
-    const res = await apiFetch(`/admin/users/${editingUser.id}`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json', ...authHeaders() },
-      body: JSON.stringify(editForm)
-    });
-    const json = await res.json();
-    if (!res.ok) throw new Error(json.error);
-    setEditingUser(null);
-    await load();
-  } catch (e) { setErr(e.message); }
-  finally { setEditBusy(false); }
-};
 
 function EditVideoModal({ editingVideo, setEditingVideo, categories, onSave }) {
   const [form, setForm] = useState(editingVideo);
