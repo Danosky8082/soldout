@@ -26,6 +26,8 @@ const { sendVerificationEmail, sendPasswordResetEmail } = require('./email');
 const passport = require('./passport');
 const session = require('express-session');
 
+const { sendPushToUser } = require('./push');
+
 const adapter = new PrismaPg({ connectionString: process.env.DATABASE_URL });
 const prisma = new PrismaClient({ adapter });
 
@@ -66,6 +68,12 @@ async function notify(userId, type, message, link = null) {
   if (!userId) return;
   try {
     await prisma.notification.create({ data: { userId, type, message, link } });
+    // also send web push
+    await sendPushToUser(prisma, userId, {
+      title: 'Soldout.com',
+      body: message,
+      url: link ? `/?v=${link}` : '/'
+    });
   } catch (e) { console.error('NOTIFY failed:', e.message); }
 }
 
@@ -2065,6 +2073,128 @@ app.post('/api/admin/users/:id/coins', adminRequired, async (req, res) => {
     await notify(req.params.id, 'COINS_GRANTED', `You received ${amt} coins${reason ? ': ' + reason : ''}`);
     res.json(user);
   } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ---------- PUSH SUBSCRIPTION ----------
+app.post('/api/push/subscribe', authRequired, async (req, res) => {
+  try {
+    const { endpoint, keys } = req.body;
+    if (!endpoint || !keys?.p256dh || !keys?.auth) {
+      return res.status(400).json({ error: 'Invalid subscription object' });
+    }
+    await prisma.pushSubscription.upsert({
+      where: { endpoint },
+      update: { userId: req.user.id, p256dh: keys.p256dh, auth: keys.auth },
+      create: {
+        userId: req.user.id,
+        endpoint,
+        p256dh: keys.p256dh,
+        auth: keys.auth,
+        userAgent: req.headers['user-agent'] || null
+      }
+    });
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('PUSH SUBSCRIBE failed:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/push/unsubscribe', authRequired, async (req, res) => {
+  try {
+    const { endpoint } = req.body;
+    if (!endpoint) return res.status(400).json({ error: 'endpoint required' });
+    await prisma.pushSubscription.deleteMany({ where: { userId: req.user.id, endpoint } });
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get('/api/push/public-key', (req, res) => {
+  res.json({ publicKey: process.env.VAPID_PUBLIC_KEY || null });
+});
+
+// ---------- CREATOR ANALYTICS ----------
+app.get('/api/me/analytics', authRequired, async (req, res) => {
+  try {
+    const userId = req.user.id;
+
+    // All approved + all status videos for this user
+    const videos = await prisma.video.findMany({
+      where: { userId },
+      orderBy: { createdAt: 'desc' },
+      include: {
+        _count: { select: { likes: true, comments: true, soundtracks: true } }
+      }
+    });
+
+    const approvedVideos = videos.filter(v => v.status === 'APPROVED');
+
+    // Totals
+    const totals = {
+      videos: videos.length,
+      approved: approvedVideos.length,
+      pending: videos.filter(v => v.status === 'PENDING').length,
+      rejected: videos.filter(v => v.status === 'REJECTED').length,
+      views: videos.reduce((s, v) => s + (v.views || 0), 0),
+      likes: videos.reduce((s, v) => s + (v._count?.likes || 0), 0),
+      comments: videos.reduce((s, v) => s + (v._count?.comments || 0), 0),
+      soundtracks: videos.reduce((s, v) => s + (v._count?.soundtracks || 0), 0),
+      followers: await prisma.follow.count({ where: { followingId: userId } }),
+      following: await prisma.follow.count({ where: { followerId: userId } }),
+      tipsReceivedKobo: (await prisma.tip.aggregate({
+        where: { receiverId: userId, status: 'COMPLETED' },
+        _sum: { amountKobo: true }
+      }))._sum.amountKobo || 0
+    };
+
+    // Views over time — group by day for last 30 days (approximate using createdAt)
+    // Since we don't have a per-view event log, we'll approximate by video creation date.
+    // For a real "views over time" chart, add a ViewEvent table later.
+    const viewsByDay = {};
+    const now = new Date();
+    for (let i = 29; i >= 0; i--) {
+      const d = new Date(now);
+      d.setDate(d.getDate() - i);
+      const key = d.toISOString().slice(0, 10);
+      viewsByDay[key] = 0;
+    }
+    // Distribute each video's views across last 30 days based on creation date
+    approvedVideos.forEach(v => {
+      const key = new Date(v.createdAt).toISOString().slice(0, 10);
+      if (key in viewsByDay) viewsByDay[key] += v.views || 0;
+    });
+    const viewsTrend = Object.entries(viewsByDay).map(([date, views]) => ({ date, views }));
+
+    // Top videos by views
+    const topVideos = [...approvedVideos]
+      .sort((a, b) => (b.views || 0) - (a.views || 0))
+      .slice(0, 5)
+      .map(v => ({
+        id: v.id,
+        title: v.title,
+        thumbnailUrl: v.thumbnailUrl,
+        views: v.views,
+        likes: v._count?.likes || 0,
+        comments: v._count?.comments || 0,
+        createdAt: v.createdAt
+      }));
+
+    // Engagement rate per video (likes + comments) / views * 100
+    const engagementRate = approvedVideos.length
+      ? approvedVideos.reduce((s, v) => {
+          const views = v.views || 0;
+          const inter = (v._count?.likes || 0) + (v._count?.comments || 0);
+          return s + (views > 0 ? (inter / views) * 100 : 0);
+        }, 0) / approvedVideos.length
+      : 0;
+
+    res.json({ totals, viewsTrend, topVideos, engagementRate: Number(engagementRate.toFixed(2)) });
+  } catch (err) {
+    console.error('ANALYTICS failed:', err);
     res.status(500).json({ error: err.message });
   }
 });

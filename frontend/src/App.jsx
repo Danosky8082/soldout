@@ -686,6 +686,11 @@ const [tipMessage, setTipMessage] = useState('');
 const [showTipModal, setShowTipModal] = useState(false);
 const [earnings, setEarnings] = useState({ tips: [], total: 0 });
 
+const [pushEnabled, setPushEnabled] = useState(false);
+
+const [creatorAnalytics, setCreatorAnalytics] = useState(null);
+const [creatorAnalyticsLoading, setCreatorAnalyticsLoading] = useState(false);
+
   const [searchSuggestions, setSearchSuggestions] = useState({ videos: [], soundtracks: [], creators: [] });
 const [showSuggestions, setShowSuggestions] = useState(false);
 const [recentSearches, setRecentSearches] = useState(() => {
@@ -845,6 +850,17 @@ const fetchFollowingFeed = async () => {
   finally { setFollowingFeedLoading(false); }
 };
 
+const fetchCreatorAnalytics = async () => {
+  if (!user) return;
+  setCreatorAnalyticsLoading(true);
+  try {
+    const res = await apiFetch('/me/analytics', { headers: authHeaders() });
+    if (!res.ok) throw new Error('Failed');
+    setCreatorAnalytics(await res.json());
+  } catch {}
+  finally { setCreatorAnalyticsLoading(false); }
+};
+
 const deleteBulk = async () => {
   if (!bulkSelected.size) return;
   if (!confirm(`Delete ${bulkSelected.size} videos? This cannot be undone.`)) return;
@@ -909,6 +925,74 @@ const fetchEarnings = async () => {
     setEarnings(await res.json());
   } catch {}
   };   
+
+  // Convert base64 VAPID key to Uint8Array for subscribe()
+function urlBase64ToUint8Array(base64String) {
+  const padding = '='.repeat((4 - base64String.length % 4) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const rawData = window.atob(base64);
+  const outputArray = new Uint8Array(rawData.length);
+  for (let i = 0; i < rawData.length; ++i) {
+    outputArray[i] = rawData.charCodeAt(i);
+  }
+  return outputArray;
+}
+
+const registerPush = async () => {
+  if (!user) return;
+  if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
+    setError('Push notifications are not supported in this browser');
+    return;
+  }
+  try {
+    const reg = await navigator.serviceWorker.register('/sw.js');
+    await navigator.serviceWorker.ready;
+
+    const permission = await Notification.requestPermission();
+    if (permission !== 'granted') {
+      setError('Notifications permission denied');
+      return;
+    }
+
+    const keyRes = await fetch(`${API}/push/public-key`);
+    const { publicKey } = await keyRes.json();
+    if (!publicKey) return setError('Push not configured on server');
+
+    const subscription = await reg.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: urlBase64ToUint8Array(publicKey)
+    });
+
+    const subJson = subscription.toJSON();
+    const res = await apiFetch('/push/subscribe', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...authHeaders() },
+      body: JSON.stringify({ endpoint: subJson.endpoint, keys: subJson.keys })
+    });
+    if (!res.ok) throw new Error('Failed to save subscription');
+    setPushEnabled(true);
+    setInfo('Push notifications enabled!');
+  } catch (e) {
+    setError('Could not enable push: ' + e.message);
+  }
+};
+
+const unregisterPush = async () => {
+  try {
+    const reg = await navigator.serviceWorker.getRegistration('/sw.js');
+    const sub = await reg?.pushManager?.getSubscription();
+    if (sub) {
+      await apiFetch('/push/unsubscribe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
+        body: JSON.stringify({ endpoint: sub.endpoint })
+      });
+      await sub.unsubscribe();
+    }
+    setPushEnabled(false);
+    setInfo('Push notifications disabled');
+  } catch (e) { setError(e.message); }
+};
   
 const markAllRead = async () => {
   try {
@@ -1054,6 +1138,14 @@ apiFetch(`/me/notifications`, { headers: authHeaders() })
   .then(d => { setNotifications(d.notifications || []); setUnreadCount(d.unread || 0); })
   .catch(() => {});
   }
+
+  // Check push subscription
+if ('serviceWorker' in navigator && 'PushManager' in window && savedUser) {
+  navigator.serviceWorker.getRegistration('/sw.js').then(async (reg) => {
+    const sub = await reg?.pushManager?.getSubscription();
+    setPushEnabled(!!sub);
+  }).catch(() => {});
+}
 }, []);
 
   // ← NEW: Auto-refresh when the app loads with a stored user
@@ -1931,6 +2023,8 @@ const sortedComments = (list) => {
 {user && (
   <SidebarBtn icon={<Pencil />} label="Profile" active={page === 'profile'} onClick={() => { goTo('profile'); setMobileNavOpen(false); }} />
 )}
+            <SidebarBtn icon={<BarChart3 />} label="Analytics" active={page === 'analytics'} onClick={() => { goTo('analytics'); fetchCreatorAnalytics(); }} />
+            
     </div>
   </div>
 )}
@@ -1972,7 +2066,8 @@ const sortedComments = (list) => {
   )}
   {user && (
     <SidebarBtn icon={<Pencil />} label="Profile" active={page === 'profile'} onClick={() => goTo('profile')} />
-  )}
+          )}
+          <SidebarBtn icon={<BarChart3 />} label="Analytics" active={page === 'analytics'} onClick={() => { goTo('analytics'); fetchCreatorAnalytics(); }} />
 </aside>
 
 {page === 'watch-later' && (
@@ -3237,6 +3332,28 @@ const sortedComments = (list) => {
           </form>
         </div>
 
+        <div className="border-t border-gray-800 pt-5">
+  <h2 className="text-base font-bold text-white mb-3">Push Notifications</h2>
+  <p className="text-xs text-gray-400 mb-3">
+    Get alerts for comments, likes, tips, and new videos from creators you follow — even when the site is closed.
+  </p>
+  {pushEnabled ? (
+    <button
+      onClick={unregisterPush}
+      className="w-full bg-[#272727] hover:bg-gray-700 text-gray-200 py-2 rounded-full text-sm font-semibold transition"
+    >
+      Disable Push Notifications
+    </button>
+  ) : (
+    <button
+      onClick={registerPush}
+      className="w-full bg-red-600 hover:bg-red-700 text-white py-2 rounded-full text-sm font-semibold transition"
+    >
+      Enable Push Notifications
+    </button>
+  )}
+</div>
+
         {/* Danger zone */}
         <div className="border-t border-red-900/40 pt-5">
           <h2 className="text-base font-bold text-red-400 mb-2">Delete Account</h2>
@@ -3386,6 +3503,98 @@ const sortedComments = (list) => {
     )}
   </div>
 )}
+
+   {page === 'analytics' && (
+  <div className="animate-fadein max-w-4xl mx-auto space-y-6">
+    <div className="flex items-center gap-3">
+      <BarChart3 className="w-6 h-6 text-amber-500" />
+      <h1 className="text-2xl font-bold text-white">Creator Analytics</h1>
+    </div>
+
+    {!user ? (
+      <p className="text-gray-400">Sign in to see analytics.</p>
+    ) : creatorAnalyticsLoading ? (
+      <div className="flex items-center gap-2 text-gray-400 text-sm">
+        <Loader2 className="w-4 h-4 animate-spin" /> Loading analytics...
+      </div>
+    ) : !creatorAnalytics ? (
+      <p className="text-gray-400">No data yet.</p>
+    ) : (
+      <>
+        {/* Stat cards */}
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+          {[
+            ['Total Views', formatViews(creatorAnalytics.totals.views), 'text-amber-400'],
+            ['Total Likes', formatViews(creatorAnalytics.totals.likes), 'text-purple-400'],
+            ['Total Comments', formatViews(creatorAnalytics.totals.comments), 'text-green-400'],
+            ['Followers', formatViews(creatorAnalytics.totals.followers), 'text-blue-400'],
+            ['Videos', creatorAnalytics.totals.videos, 'text-white'],
+            ['Approved', creatorAnalytics.totals.approved, 'text-green-400'],
+            ['Pending', creatorAnalytics.totals.pending, 'text-amber-400'],
+            ['Engagement', `${creatorAnalytics.engagementRate}%`, 'text-red-400'],
+          ].map(([label, val, color]) => (
+            <div key={label} className="bg-[#181818] border border-gray-800 rounded-xl p-4">
+              <p className="text-[10px] text-gray-400 uppercase">{label}</p>
+              <p className={`text-2xl font-bold ${color}`}>{val}</p>
+            </div>
+          ))}
+        </div>
+
+        {/* Tips received (money) */}
+        <div className="bg-[#181818] border border-gray-800 rounded-xl p-4">
+          <p className="text-[10px] text-gray-400 uppercase">Tips Received</p>
+          <p className="text-3xl font-bold text-amber-400">₦{(creatorAnalytics.totals.tipsReceivedKobo / 100).toFixed(2)}</p>
+        </div>
+
+        {/* Views trend chart — simple CSS bars */}
+        <div className="bg-[#181818] border border-gray-800 rounded-xl p-4">
+          <h3 className="font-bold text-white mb-3">Views — last 30 days</h3>
+          {(() => {
+            const max = Math.max(...creatorAnalytics.viewsTrend.map(d => d.views), 1);
+            return (
+              <div className="flex items-end gap-1 h-40">
+                {creatorAnalytics.viewsTrend.map((d, i) => (
+                  <div
+                    key={d.date}
+                    className="flex-1 bg-gradient-to-t from-red-600 to-amber-500 rounded-t"
+                    style={{ height: `${(d.views / max) * 100}%`, minHeight: d.views > 0 ? '4px' : '1px' }}
+                    title={`${d.date}: ${d.views} views`}
+                  />
+                ))}
+              </div>
+            );
+          })()}
+          <div className="flex justify-between text-[10px] text-gray-500 mt-2">
+            <span>{creatorAnalytics.viewsTrend[0]?.date}</span>
+            <span>{creatorAnalytics.viewsTrend[creatorAnalytics.viewsTrend.length - 1]?.date}</span>
+          </div>
+        </div>
+
+        {/* Top videos */}
+        <div className="bg-[#181818] border border-gray-800 rounded-xl p-4">
+          <h3 className="font-bold text-white mb-3">Top Videos</h3>
+          {creatorAnalytics.topVideos.length === 0 ? (
+            <p className="text-gray-400 text-sm">No approved videos yet.</p>
+          ) : (
+            <div className="space-y-2">
+              {creatorAnalytics.topVideos.map(v => (
+                <div key={v.id} onClick={() => fetchSingleVideo(v.id)} className="flex items-center gap-3 cursor-pointer hover:bg-[#272727] p-2 rounded-lg">
+                  <img src={v.thumbnailUrl} alt={v.title} className="w-16 h-10 rounded object-cover" />
+                  <div className="flex-1 min-w-0">
+                    <p className="text-sm font-semibold text-white truncate">{v.title}</p>
+                    <p className="text-xs text-gray-400">
+                      👁 {formatViews(v.views)} • 👍 {v.likes} • 💬 {v.comments}
+                    </p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </>
+    )}
+  </div>
+)}         
 
             {page === 'admin' && (
               user?.role === 'ADMIN' ? <AdminPanel /> : <p className="text-red-400">Admin access required.</p>
