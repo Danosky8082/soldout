@@ -2199,6 +2199,247 @@ app.get('/api/me/analytics', authRequired, async (req, res) => {
   }
 });
 
+// ---------- DIRECT MESSAGES ----------
+// Start or get a conversation with a user by name
+app.post('/api/dm/with/:name', authRequired, async (req, res) => {
+  try {
+    const otherName = decodeURIComponent(req.params.name);
+    const other = await prisma.user.findFirst({
+      where: { name: { equals: otherName, mode: 'insensitive' } },
+      select: { id: true, name: true, avatarUrl: true }
+    });
+    if (!other) return res.status(404).json({ error: 'User not found' });
+    if (other.id === req.user.id) return res.status(400).json({ error: 'Cannot message yourself' });
+
+    // Normalize order so [a,b] and [b,a] map to the same conversation
+    const [a, b] = [req.user.id, other.id].sort();
+
+    let conv = await prisma.conversation.findUnique({
+      where: { userAId_userBId: { userAId: a, userBId: b } }
+    });
+    if (!conv) {
+      conv = await prisma.conversation.create({ data: { userAId: a, userBId: b } });
+    }
+    res.json({ id: conv.id, other });
+  } catch (err) {
+    console.error('DM START failed:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// List my conversations
+app.get('/api/dm/conversations', authRequired, async (req, res) => {
+  try {
+    const convs = await prisma.conversation.findMany({
+      where: { OR: [{ userAId: req.user.id }, { userBId: req.user.id }] },
+      orderBy: { lastMessageAt: 'desc' },
+      include: {
+        userA: { select: { id: true, name: true, avatarUrl: true } },
+        userB: { select: { id: true, name: true, avatarUrl: true } },
+        messages: {
+          orderBy: { createdAt: 'desc' },
+          take: 1,
+          include: { sender: { select: { id: true, name: true } } }
+        }
+      }
+    });
+    const shaped = convs.map(c => {
+      const other = c.userAId === req.user.id ? c.userB : c.userA;
+      const last = c.messages[0] || null;
+      return {
+        id: c.id,
+        other,
+        lastMessage: last ? { text: last.text, senderName: last.sender.name, createdAt: last.createdAt, senderId: last.senderId } : null,
+        lastMessageAt: c.lastMessageAt,
+        unread: last && last.senderId !== req.user.id && !last.readAt ? 1 : 0
+      };
+    });
+    res.json(shaped);
+  } catch (err) {
+    console.error('DM LIST failed:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Get conversation with messages
+app.get('/api/dm/:id', authRequired, async (req, res) => {
+  try {
+    const conv = await prisma.conversation.findUnique({
+      where: { id: req.params.id },
+      include: {
+        userA: { select: { id: true, name: true, avatarUrl: true } },
+        userB: { select: { id: true, name: true, avatarUrl: true } },
+        messages: {
+          orderBy: { createdAt: 'asc' },
+          include: { sender: { select: { id: true, name: true, avatarUrl: true } } }
+        }
+      }
+    });
+    if (!conv) return res.status(404).json({ error: 'Conversation not found' });
+    if (conv.userAId !== req.user.id && conv.userBId !== req.user.id) {
+      return res.status(403).json({ error: 'Not allowed' });
+    }
+    const other = conv.userAId === req.user.id ? conv.userB : conv.userA;
+    res.json({ id: conv.id, other, messages: conv.messages });
+  } catch (err) {
+    console.error('DM GET failed:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Send a message
+app.post('/api/dm/:id/messages', authRequired, async (req, res) => {
+  try {
+    const { text } = req.body;
+    if (!text || !text.trim()) return res.status(400).json({ error: 'Message text required' });
+    const conv = await prisma.conversation.findUnique({ where: { id: req.params.id } });
+    if (!conv) return res.status(404).json({ error: 'Conversation not found' });
+    if (conv.userAId !== req.user.id && conv.userBId !== req.user.id) {
+      return res.status(403).json({ error: 'Not allowed' });
+    }
+    const [msg] = await prisma.$transaction([
+      prisma.message.create({
+        data: { conversationId: conv.id, senderId: req.user.id, text: text.trim() }
+      }),
+      prisma.conversation.update({
+        where: { id: conv.id },
+        data: { lastMessageAt: new Date() }
+      })
+    ]);
+
+    // Notify the other user
+    const otherId = conv.userAId === req.user.id ? conv.userBId : conv.userAId;
+    await notify(otherId, 'NEW_DM', `${req.user.name} sent you a message`, null);
+
+    res.status(201).json(msg);
+  } catch (err) {
+    console.error('DM SEND failed:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Mark messages read
+app.post('/api/dm/:id/read', authRequired, async (req, res) => {
+  try {
+    const conv = await prisma.conversation.findUnique({ where: { id: req.params.id } });
+    if (!conv) return res.status(404).json({ error: 'Not found' });
+    if (conv.userAId !== req.user.id && conv.userBId !== req.user.id) return res.status(403).json({ error: 'Not allowed' });
+    await prisma.message.updateMany({
+      where: { conversationId: conv.id, senderId: { not: req.user.id }, readAt: null },
+      data: { readAt: new Date() }
+    });
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+const Mux = require('@mux/mux-node');
+const mux = new Mux({
+  tokenId: process.env.MUX_TOKEN_ID,
+  tokenSecret: process.env.MUX_TOKEN_SECRET
+});
+
+// ---------- LIVE STREAMING ----------
+// Start a live stream — creates Mux stream, returns RTMP url + key
+app.post('/api/live/start', authRequired, async (req, res) => {
+  try {
+    const { title } = req.body;
+    if (!title) return res.status(400).json({ error: 'Title required' });
+
+    const stream = await mux.video.liveStreams.create({
+      playback_policy: ['public'],
+      new_asset_settings: { playback_policy: ['public'] },
+      name: `${title} — ${req.user.name}`
+    });
+
+    const live = await prisma.liveStream.create({
+      data: {
+        userId: req.user.id,
+        title: title.trim(),
+        status: 'IDLE',
+        muxStreamId: stream.id,
+        streamKey: stream.stream_key,
+        rtmpUrl: 'rtmps://global-live.mux.com:443/app',
+        muxPlaybackId: stream.playback_ids?.[0]?.id || null
+      }
+    });
+
+    res.json({
+      id: live.id,
+      title: live.title,
+      rtmpUrl: live.rtmpUrl,
+      streamKey: live.streamKey,
+      playbackId: live.muxPlaybackId
+    });
+  } catch (err) {
+    console.error('LIVE START failed:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Mark stream as LIVE (called by creator after starting OBS)
+app.post('/api/live/:id/on', authRequired, async (req, res) => {
+  try {
+    const live = await prisma.liveStream.findUnique({ where: { id: req.params.id } });
+    if (!live || live.userId !== req.user.id) return res.status(403).json({ error: 'Not allowed' });
+    const updated = await prisma.liveStream.update({
+      where: { id: live.id },
+      data: { status: 'LIVE', startedAt: new Date() }
+    });
+    // Notify followers
+    const followers = await prisma.follow.findMany({ where: { followingId: req.user.id } });
+    for (const f of followers) {
+      await notify(f.followerId, 'LIVE_STARTED', `${req.user.name} is live: "${live.title}"`, null);
+    }
+    res.json(updated);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/live/:id/off', authRequired, async (req, res) => {
+  try {
+    const live = await prisma.liveStream.findUnique({ where: { id: req.params.id } });
+    if (!live || live.userId !== req.user.id) return res.status(403).json({ error: 'Not allowed' });
+    const updated = await prisma.liveStream.update({
+      where: { id: live.id },
+      data: { status: 'ENDED', endedAt: new Date() }
+    });
+    res.json(updated);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// List currently live streams (public)
+app.get('/api/live', async (req, res) => {
+  try {
+    const live = await prisma.liveStream.findMany({
+      where: { status: 'LIVE' },
+      orderBy: { startedAt: 'desc' },
+      include: { user: { select: { id: true, name: true, avatarUrl: true } } }
+    });
+    res.json(live);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Get one live stream details
+app.get('/api/live/:id', async (req, res) => {
+  try {
+    const live = await prisma.liveStream.findUnique({
+      where: { id: req.params.id },
+      include: { user: { select: { id: true, name: true, avatarUrl: true } } }
+    });
+    if (!live) return res.status(404).json({ error: 'Live stream not found' });
+    res.json(live);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 if (!process.env.DATABASE_URL) {
   console.error('FATAL: DATABASE_URL is not set. Check backend/.env');
   process.exit(1);

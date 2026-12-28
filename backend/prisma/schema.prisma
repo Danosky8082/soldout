@@ -36,6 +36,10 @@ model User {
   tipsSent     Tip[] @relation("TipsSent")
   tipsReceived Tip[] @relation("TipsReceived")
   pushSubscriptions PushSubscription[]
+  conversationsAsA Conversation[] @relation("ConvA")
+  conversationsAsB Conversation[] @relation("ConvB")
+  messagesSent     Message[]
+  liveStreams LiveStream[]
   }
 
 model Category {
@@ -301,4 +305,52 @@ model PushSubscription {
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
+}
+
+model Conversation {
+  id           String    @id @default(cuid())
+  userAId      String
+  userBId      String
+  lastMessageAt DateTime @default(now())
+  createdAt    DateTime  @default(now())
+  userA        User      @relation("ConvA", fields: [userAId], references: [id], onDelete: Cascade)
+  userB        User      @relation("ConvB", fields: [userBId], references: [id], onDelete: Cascade)
+  messages     Message[]
+
+  @@unique([userAId, userBId])
+  @@index([userAId])
+  @@index([userBId])
+}
+
+model Message {
+  id             String       @id @default(cuid())
+  conversationId String
+  senderId       String
+  text           String
+  readAt         DateTime?
+  createdAt      DateTime     @default(now())
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  sender         User         @relation(fields: [senderId], references: [id], onDelete: Cascade)
+
+  @@index([conversationId])
+  @@index([senderId])
+}
+
+model LiveStream {
+  id           String   @id @default(cuid())
+  userId       String
+  title        String
+  status       String   @default("IDLE") // IDLE | LIVE | ENDED
+  muxStreamId  String?  @unique
+  muxPlaybackId String?
+  streamKey    String?
+  rtmpUrl      String?
+  startedAt    DateTime?
+  endedAt      DateTime?
+  viewerCount  Int      @default(0)
+  createdAt    DateTime @default(now())
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([status])
 }

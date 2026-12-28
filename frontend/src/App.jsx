@@ -691,6 +691,14 @@ const [pushEnabled, setPushEnabled] = useState(false);
 const [creatorAnalytics, setCreatorAnalytics] = useState(null);
 const [creatorAnalyticsLoading, setCreatorAnalyticsLoading] = useState(false);
 
+const [dmList, setDmList] = useState([]);
+const [activeConv, setActiveConv] = useState(null);
+const [dmText, setDmText] = useState('');
+
+const [liveStreams, setLiveStreams] = useState([]);
+const [liveForm, setLiveForm] = useState({ title: '' });
+const [myLive, setMyLive] = useState(null);
+
   const [searchSuggestions, setSearchSuggestions] = useState({ videos: [], soundtracks: [], creators: [] });
 const [showSuggestions, setShowSuggestions] = useState(false);
 const [recentSearches, setRecentSearches] = useState(() => {
@@ -784,6 +792,46 @@ const fetchRelated = async (videoId) => {
     setRelated(await res.json());
   } catch {}
 };
+
+const fetchLiveStreams = async () => {
+  try {
+    const res = await fetch(`${API}/live`);
+    setLiveStreams(await res.json());
+  } catch {}
+};
+
+const startLive = async (e) => {
+  e.preventDefault();
+  if (!requireAuth('go live')) return;
+  beginBlocking();
+  try {
+    const res = await apiFetch('/live/start', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...authHeaders() },
+      body: JSON.stringify({ title: liveForm.title })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error);
+    setMyLive(data);
+    setInfo('Stream created — paste RTMP URL + key into OBS');
+  } catch (e) { setError(e.message); }
+  finally { endBlocking(); }
+};
+
+const goLive = async () => {
+  if (!myLive) return;
+  await apiFetch(`/live/${myLive.id}/on`, { method: 'POST', headers: authHeaders() });
+  setInfo('You are LIVE!');
+  fetchLiveStreams();
+};
+
+const endLive = async () => {
+  if (!myLive) return;
+  await apiFetch(`/live/${myLive.id}/off`, { method: 'POST', headers: authHeaders() });
+  setMyLive(null);
+  setInfo('Stream ended');
+  fetchLiveStreams();
+};
     
     const fetchMyVideos = async () => {
   if (!user) return;
@@ -848,6 +896,54 @@ const fetchFollowingFeed = async () => {
     setFollowingFeed(Array.isArray(data) ? data : []);
   } catch { setFollowingFeed([]); }
   finally { setFollowingFeedLoading(false); }
+};
+
+const fetchDmList = async () => {
+  if (!user) return;
+  try {
+    const res = await apiFetch('/dm/conversations', { headers: authHeaders() });
+    setDmList(await res.json());
+  } catch {}
+};
+
+const openConversation = async (id) => {
+  try {
+    const res = await apiFetch(`/dm/${id}`, { headers: authHeaders() });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error);
+    setActiveConv(data);
+    await apiFetch(`/dm/${id}/read`, { method: 'POST', headers: authHeaders() });
+    fetchDmList();
+  } catch (e) { setError(e.message); }
+};
+
+const startDmWith = async (name) => {
+  try {
+    const res = await apiFetch(`/dm/with/${encodeURIComponent(name)}`, {
+      method: 'POST', headers: authHeaders()
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error);
+    await openConversation(data.id);
+    goTo('messages');
+  } catch (e) { setError(e.message); }
+};
+
+const sendDm = async (e) => {
+  e.preventDefault();
+  if (!dmText.trim() || !activeConv) return;
+  try {
+    const res = await apiFetch(`/dm/${activeConv.id}/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...authHeaders() },
+      body: JSON.stringify({ text: dmText })
+    });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.error);
+    setDmText('');
+    await openConversation(activeConv.id);
+    fetchDmList();
+  } catch (e) { setError(e.message); }
 };
 
 const fetchCreatorAnalytics = async () => {
@@ -2030,7 +2126,9 @@ const sortedComments = (list) => {
 {user && (
   <SidebarBtn icon={<Pencil />} label="Profile" active={page === 'profile'} onClick={() => { goTo('profile'); setMobileNavOpen(false); }} />
 )}
-            <SidebarBtn icon={<BarChart3 />} label="Analytics" active={page === 'analytics'} onClick={() => { goTo('analytics'); fetchCreatorAnalytics(); }} />
+  <SidebarBtn icon={<BarChart3 />} label="Analytics" active={page === 'analytics'} onClick={() => { goTo('analytics'); fetchCreatorAnalytics(); }} />
+  <SidebarBtn icon={<MessageSquare />} label="Messages" active={page === 'messages'} onClick={() => { goTo('messages'); fetchDmList(); }} />
+  <SidebarBtn icon={<PlaySquare />} label="Live" active={page === 'live'} onClick={() => { goTo('live'); fetchLiveStreams(); }} />
             
     </div>
   </div>
@@ -2074,7 +2172,9 @@ const sortedComments = (list) => {
   {user && (
     <SidebarBtn icon={<Pencil />} label="Profile" active={page === 'profile'} onClick={() => goTo('profile')} />
           )}
-          <SidebarBtn icon={<BarChart3 />} label="Analytics" active={page === 'analytics'} onClick={() => { goTo('analytics'); fetchCreatorAnalytics(); }} />
+    <SidebarBtn icon={<BarChart3 />} label="Analytics" active={page === 'analytics'} onClick={() => { goTo('analytics'); fetchCreatorAnalytics(); }} />
+    <SidebarBtn icon={<MessageSquare />} label="Messages" active={page === 'messages'} onClick={() => { goTo('messages'); fetchDmList(); }} />
+    <SidebarBtn icon={<PlaySquare />} label="Live" active={page === 'live'} onClick={() => { goTo('live'); fetchLiveStreams(); }} />
 </aside>
 
 {page === 'watch-later' && (
@@ -2488,7 +2588,7 @@ const sortedComments = (list) => {
 </button>
 
 {selectedVideo.user && user?.id !== selectedVideo.user.id && (
-  <div className="flex items-center gap-3">
+  <div className="flex items-center gap-3 flex-wrap">
     <div className="flex items-center gap-2">
       <Avatar name={selectedVideo.user.name} url={selectedVideo.user.avatarUrl} size={28} />
       <span className="text-sm font-semibold text-gray-200">@{selectedVideo.user.name}</span>
@@ -2504,6 +2604,12 @@ const sortedComments = (list) => {
         </button>
       );
     })()}
+    <button
+      onClick={() => startDmWith(selectedVideo.user.name)}
+      className="text-xs px-3 py-1.5 rounded-full bg-[#272727] hover:bg-gray-700 text-gray-200 transition flex items-center gap-1"
+    >
+      <MessageSquare className="w-3 h-3" /> Message
+    </button>
     {followStatus[selectedVideo.user.name]?.followersCount > 0 && (
       <span className="text-xs text-gray-500">{formatViews(followStatus[selectedVideo.user.name].followersCount)} followers</span>
     )}
@@ -3480,20 +3586,28 @@ const sortedComments = (list) => {
     )}
   </div>
   {user?.id !== publicProfile.user.id && (
-    <div>
-      {(() => {
-        const st = followStatus[publicProfile.user.name] || {};
-        return (
-          <button
-            onClick={() => toggleFollow(publicProfile.user.name)}
-            className={`text-sm px-4 py-2 rounded-full font-semibold transition ${st.isFollowing ? 'bg-[#272727] text-gray-200 hover:bg-gray-700' : 'bg-red-600 text-white hover:bg-red-700'}`}
-          >
-            {st.isFollowing ? 'Following ✓' : 'Follow'}
-          </button>
-        );
-      })()}
-    </div>
-  )}
+  <div className="flex gap-2">
+    {(() => {
+      const st = followStatus[publicProfile.user.name] || {};
+      return (
+        <button
+          onClick={() => toggleFollow(publicProfile.user.name)}
+          className={`text-sm px-4 py-2 rounded-full font-semibold transition ${st.isFollowing ? 'bg-[#272727] text-gray-200 hover:bg-gray-700' : 'bg-red-600 text-white hover:bg-red-700'}`}
+        >
+          {st.isFollowing ? 'Following ✓' : 'Follow'}
+        </button>
+      );
+    })()}
+    {user && user.id !== publicProfile.user.id && (
+      <button
+        onClick={() => startDmWith(publicProfile.user.name)}
+        className="text-sm px-4 py-2 rounded-full bg-[#272727] hover:bg-gray-700 text-gray-200 font-semibold transition"
+      >
+        Message
+      </button>
+    )}
+  </div>
+)}
 </div>
 
         <h2 className="text-lg font-bold text-white mb-3">Videos</h2>
@@ -3601,7 +3715,142 @@ const sortedComments = (list) => {
       </>
     )}
   </div>
-)}         
+)}    
+
+{page === 'messages' && (
+  <div className="animate-fadein">
+    <div className="flex items-center gap-3 mb-5">
+      <MessageSquare className="w-6 h-6 text-red-500" />
+      <h1 className="text-2xl font-bold text-white">Messages</h1>
+    </div>
+    {!user ? <p className="text-gray-400">Sign in to see messages.</p> : (
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 h-[70vh]">
+        {/* Conversation list */}
+        <div className="bg-[#181818] border border-gray-800 rounded-xl overflow-y-auto">
+          {dmList.length === 0 ? (
+            <p className="text-gray-400 text-sm p-4">No messages yet.</p>
+          ) : dmList.map(c => (
+            <button
+              key={c.id}
+              onClick={() => openConversation(c.id)}
+              className={`w-full p-3 flex items-center gap-3 border-b border-gray-800 text-left hover:bg-[#272727] ${activeConv?.id === c.id ? 'bg-[#272727]' : ''}`}
+            >
+              <Avatar name={c.other.name} url={c.other.avatarUrl} size={40} />
+              <div className="flex-1 min-w-0">
+                <p className="text-sm font-semibold text-white truncate">{c.other.name}</p>
+                <p className="text-xs text-gray-400 truncate">{c.lastMessage?.text || 'No messages yet'}</p>
+              </div>
+              {c.unread > 0 && <span className="w-2 h-2 bg-red-500 rounded-full" />}
+            </button>
+          ))}
+        </div>
+
+        {/* Active conversation */}
+        <div className="md:col-span-2 bg-[#181818] border border-gray-800 rounded-xl flex flex-col">
+          {!activeConv ? (
+            <p className="text-gray-400 text-sm p-4 m-auto">Select a conversation</p>
+          ) : (
+            <>
+              <div className="p-3 border-b border-gray-800 flex items-center gap-3">
+                <Avatar name={activeConv.other.name} url={activeConv.other.avatarUrl} size={32} />
+                <p className="font-bold text-white">{activeConv.other.name}</p>
+              </div>
+              <div className="flex-1 overflow-y-auto p-4 space-y-2">
+                {activeConv.messages.map(m => (
+                  <div key={m.id} className={`flex ${m.sender.id === user.id ? 'justify-end' : 'justify-start'}`}>
+                    <div className={`max-w-[70%] px-3 py-2 rounded-2xl text-sm ${m.sender.id === user.id ? 'bg-red-600 text-white' : 'bg-[#272727] text-gray-200'}`}>
+                      {m.text}
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <form onSubmit={sendDm} className="p-3 border-t border-gray-800 flex gap-2">
+                <input
+                  value={dmText}
+                  onChange={(e) => setDmText(e.target.value)}
+                  placeholder="Type a message..."
+                  className="flex-1 bg-[#121212] border border-gray-700 p-2 rounded-full text-sm text-gray-100"
+                />
+                <button type="submit" className="bg-red-600 hover:bg-red-700 text-white px-4 rounded-full text-sm font-semibold">
+                  Send
+                </button>
+              </form>
+            </>
+          )}
+        </div>
+      </div>
+    )}
+  </div>
+)}
+
+            {page === 'live' && (
+  <div className="animate-fadein max-w-3xl mx-auto">
+    <div className="flex items-center gap-3 mb-5">
+      <PlaySquare className="w-6 h-6 text-red-500" />
+      <h1 className="text-2xl font-bold text-white">Live Streaming</h1>
+    </div>
+
+    {/* Live now */}
+    {liveStreams.length > 0 && (
+      <div className="mb-8">
+        <h2 className="font-bold text-white mb-2 flex items-center gap-2">
+          <span className="w-2 h-2 bg-red-500 rounded-full animate-pulse" /> Live Now
+        </h2>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          {liveStreams.map(l => (
+            <div key={l.id} className="bg-[#181818] border border-red-900/60 rounded-xl overflow-hidden cursor-pointer" onClick={() => goTo('live-watch') /* or set active */}>
+              {l.muxPlaybackId && (
+                <video
+                  src={`https://stream.mux.com/${l.muxPlaybackId}.m3u8`}
+                  controls
+                  autoPlay
+                  muted
+                  className="w-full aspect-video bg-black"
+                />
+              )}
+              <div className="p-3">
+                <p className="font-bold text-white">{l.title}</p>
+                <p className="text-xs text-gray-400">by {l.user.name}</p>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    )}
+
+    {/* Creator: start a live stream */}
+    {!user ? (
+      <p className="text-gray-400">Sign in to go live.</p>
+    ) : myLive ? (
+      <div className="bg-[#181818] border border-gray-800 rounded-xl p-5 space-y-3">
+        <h2 className="font-bold text-white">Your stream is ready</h2>
+        <div className="bg-[#121212] p-3 rounded-lg text-xs font-mono break-all">
+          <p><b>RTMP URL:</b> {myLive.rtmpUrl}</p>
+          <p className="mt-1"><b>Stream Key:</b> {myLive.streamKey}</p>
+        </div>
+        <p className="text-xs text-gray-400">Paste these into OBS (Settings → Stream → Custom).</p>
+        <div className="flex gap-2">
+          <button onClick={goLive} className="bg-red-600 hover:bg-red-700 text-white px-4 py-2 rounded-full text-sm font-semibold">I'm Live Now</button>
+          <button onClick={endLive} className="bg-[#272727] hover:bg-gray-700 text-gray-200 px-4 py-2 rounded-full text-sm">End Stream</button>
+        </div>
+      </div>
+    ) : (
+      <form onSubmit={startLive} className="bg-[#181818] border border-gray-800 rounded-xl p-5 space-y-3">
+        <h2 className="font-bold text-white">Go Live</h2>
+        <input
+          required
+          value={liveForm.title}
+          onChange={(e) => setLiveForm({ title: e.target.value })}
+          placeholder="Stream title (e.g. 'Sunday Worship')"
+          className="w-full bg-[#121212] border border-gray-700 p-2 rounded-lg text-gray-100"
+        />
+        <button type="submit" className="bg-red-600 hover:bg-red-700 text-white px-4 py-2 rounded-full text-sm font-semibold">
+          Create Live Stream
+        </button>
+      </form>
+    )}
+  </div>
+)}
 
             {page === 'admin' && (
               user?.role === 'ADMIN' ? <AdminPanel /> : <p className="text-red-400">Admin access required.</p>
