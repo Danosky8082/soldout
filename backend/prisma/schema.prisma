@@ -39,7 +39,8 @@ model User {
   conversationsAsA Conversation[] @relation("ConvA")
   conversationsAsB Conversation[] @relation("ConvB")
   messagesSent     Message[]
-  liveStreams LiveStream[]
+  liveStreams      LiveStream[]
+  viewEvents       ViewEvent[]
   }
 
 model Category {
@@ -83,6 +84,7 @@ model Video {
   history        WatchHistory[]
   playlistItems  PlaylistItem[]
   tips           Tip[]
+  viewEvents     ViewEvent[]
 
   @@index([createdAt])
   @@index([status])
@@ -257,6 +259,7 @@ model Playlist {
   name        String
   description String?
   isWatchLater Boolean        @default(false)
+  isPublic    Boolean         @default(false)   // ← NEW
   userId      String
   user        User            @relation(fields: [userId], references: [id], onDelete: Cascade)
   items       PlaylistItem[]
@@ -264,6 +267,7 @@ model Playlist {
   updatedAt   DateTime        @updatedAt
 
   @@index([userId])
+  @@index([isPublic])
 }
 
 model PlaylistItem {
@@ -353,4 +357,17 @@ model LiveStream {
 
   @@index([userId])
   @@index([status])
+}
+
+model ViewEvent {
+  id        String   @id @default(cuid())
+  videoId   String
+  userId    String?
+  createdAt DateTime @default(now())
+  video     Video    @relation(fields: [videoId], references: [id], onDelete: Cascade)
+  user      User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([videoId, createdAt])
+  @@index([userId])
+  @@index([createdAt])
 }

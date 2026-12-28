@@ -388,12 +388,22 @@ app.get('/api/videos/:id', authOptional, async (req, res) => {
     if (!video) return res.status(404).json({ error: 'Video not found' });
 
     if (isNewView) {
-      await prisma.video.update({
-        where: { id: video.id },
-        data: { views: { increment: 1 } }
-      });
-      video.views += 1;
-    }
+  await prisma.video.update({
+    where: { id: video.id },
+    data: { views: { increment: 1 } }
+  });
+  video.views += 1;
+
+  // Log the view event for analytics
+  try {
+    await prisma.viewEvent.create({
+      data: {
+        videoId: video.id,
+        userId: req.user?.id || null
+      }
+    });
+  } catch (e) { console.error('ViewEvent log failed:', e.message); }
+}
 
     const comments = await prisma.comment.findMany({
   where: { videoId: req.params.id },
@@ -2164,19 +2174,27 @@ app.get('/api/me/analytics', authRequired, async (req, res) => {
       tipsReceivedKobo
     };
 
-    // Views trend — last 30 days
-    const viewsByDay = {};
-    const now = new Date();
-    for (let i = 29; i >= 0; i--) {
-      const d = new Date(now);
-      d.setDate(d.getDate() - i);
-      viewsByDay[d.toISOString().slice(0, 10)] = 0;
-    }
-    approvedVideos.forEach(v => {
-      const key = new Date(v.createdAt).toISOString().slice(0, 10);
-      if (key in viewsByDay) viewsByDay[key] += v.views || 0;
-    });
-    const viewsTrend = Object.entries(viewsByDay).map(([date, views]) => ({ date, views }));
+    // Old approximation (delete this):
+// const viewsByDay = {}; ... approvedVideos.forEach(...)
+
+// New — real data:
+const videoIds = videos.map(v => v.id);
+const events = videoIds.length > 0 ? await prisma.viewEvent.findMany({
+  where: { videoId: { in: videoIds }, createdAt: { gte: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000) } },
+  select: { createdAt: true }
+}) : [];
+
+const viewsByDay = {};
+for (let i = 29; i >= 0; i--) {
+  const d = new Date();
+  d.setDate(d.getDate() - i);
+  viewsByDay[d.toISOString().slice(0, 10)] = 0;
+}
+events.forEach(e => {
+  const key = e.createdAt.toISOString().slice(0, 10);
+  if (key in viewsByDay) viewsByDay[key]++;
+});
+const viewsTrend = Object.entries(viewsByDay).map(([date, views]) => ({ date, views }));
 
     const topVideos = [...approvedVideos]
       .sort((a, b) => (b.views || 0) - (a.views || 0))
@@ -2460,6 +2478,140 @@ app.get('/api/live/:id', async (req, res) => {
     if (!live) return res.status(404).json({ error: 'Live stream not found' });
     res.json(live);
   } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Toggle public/private
+app.post('/api/me/playlists/:id/toggle-public', authRequired, async (req, res) => {
+  try {
+    const pl = await prisma.playlist.findUnique({ where: { id: req.params.id } });
+    if (!pl) return res.status(404).json({ error: 'Playlist not found' });
+    if (pl.userId !== req.user.id) return res.status(403).json({ error: 'Not allowed' });
+    if (pl.isWatchLater) return res.status(400).json({ error: 'Watch Later cannot be public' });
+    const updated = await prisma.playlist.update({
+      where: { id: pl.id },
+      data: { isPublic: !pl.isPublic }
+    });
+    res.json(updated);
+  } catch (err) {
+    console.error('TOGGLE PUBLIC failed:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Public playlist view (no auth needed)
+app.get('/api/playlists/public/:id', async (req, res) => {
+  try {
+    const pl = await prisma.playlist.findUnique({
+      where: { id: req.params.id },
+      include: {
+        user: { select: { id: true, name: true, avatarUrl: true } },
+        items: {
+          orderBy: { addedAt: 'desc' },
+          include: {
+            video: {
+              include: {
+                user: { select: { id: true, name: true, avatarUrl: true } },
+                _count: { select: { likes: true, comments: true } }
+              }
+            }
+          }
+        }
+      }
+    });
+    if (!pl || !pl.isPublic) return res.status(404).json({ error: 'Playlist not found or private' });
+    res.json(pl);
+  } catch (err) {
+    console.error('PUBLIC PLAYLIST failed:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Public playlists by creator name
+app.get('/api/users/:name/playlists', async (req, res) => {
+  try {
+    const name = decodeURIComponent(req.params.name);
+    const user = await prisma.user.findFirst({
+      where: { name: { equals: name, mode: 'insensitive' } },
+      select: { id: true }
+    });
+    if (!user) return res.status(404).json({ error: 'User not found' });
+    const playlists = await prisma.playlist.findMany({
+      where: { userId: user.id, isPublic: true },
+      orderBy: { updatedAt: 'desc' },
+      include: {
+        _count: { select: { items: true } },
+        items: {
+          take: 1,
+          include: { video: { select: { thumbnailUrl: true } } }
+        }
+      }
+    });
+    res.json(playlists);
+  } catch (err) {
+    console.error('USER PLAYLISTS failed:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Public minimal video data for embed
+app.get('/api/videos/:id/embed', async (req, res) => {
+  try {
+    const video = await prisma.video.findUnique({
+      where: { id: req.params.id },
+      select: {
+        id: true, title: true, videoUrl: true, thumbnailUrl: true,
+        duration: true, status: true,
+        user: { select: { name: true } }
+      }
+    });
+    if (!video || video.status !== 'APPROVED') {
+      return res.status(404).json({ error: 'Video not available' });
+    }
+    res.json(video);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get('/api/me/views-by-day', authRequired, async (req, res) => {
+  try {
+    const days = Math.min(Number(req.query.days) || 30, 90);
+    const since = new Date();
+    since.setDate(since.getDate() - days);
+
+    // Get user's videos
+    const videos = await prisma.video.findMany({
+      where: { userId: req.user.id },
+      select: { id: true }
+    });
+    const videoIds = videos.map(v => v.id);
+    if (!videoIds.length) return res.json([]);
+
+    // Group view events by day
+    const events = await prisma.viewEvent.findMany({
+      where: {
+        videoId: { in: videoIds },
+        createdAt: { gte: since }
+      },
+      select: { createdAt: true }
+    });
+
+    const byDay = {};
+    for (let i = days - 1; i >= 0; i--) {
+      const d = new Date();
+      d.setDate(d.getDate() - i);
+      byDay[d.toISOString().slice(0, 10)] = 0;
+    }
+    events.forEach(e => {
+      const key = e.createdAt.toISOString().slice(0, 10);
+      if (key in byDay) byDay[key]++;
+    });
+
+    res.json(Object.entries(byDay).map(([date, views]) => ({ date, views })));
+  } catch (err) {
+    console.error('VIEWS BY DAY failed:', err);
     res.status(500).json({ error: err.message });
   }
 });

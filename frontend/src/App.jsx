@@ -626,6 +626,10 @@ export default function App() {
   const [publicProfile, setPublicProfile] = useState(null);
   const [publicProfileLoading, setPublicProfileLoading] = useState(false);
 
+  const [profilePlaylists, setProfilePlaylists] = useState([]);
+
+  const [showEmbedModal, setShowEmbedModal] = useState(false);
+
   const [user, setUser] = useState(null);
   const [authMode, setAuthMode] = useState('login');
   const [authForm, setAuthForm] = useState({ name: '', email: '', password: '' });
@@ -702,6 +706,9 @@ const [forgotEmail, setForgotEmail] = useState('');
 const [myPlaylists, setMyPlaylists] = useState([]);
 const [showPlaylistPicker, setShowPlaylistPicker] = useState(false);
 const [newPlaylistName, setNewPlaylistName] = useState('');
+
+const [publicPlaylist, setPublicPlaylist] = useState(null);
+const [publicPlaylistLoading, setPublicPlaylistLoading] = useState(false);
 
 const [coins, setCoins] = useState(0);
 const [tipAmount, setTipAmount] = useState(5);
@@ -883,6 +890,30 @@ const endLive = async () => {
     setInfo('Resubmitted! An admin will review it again.');
   } catch (e) { setError('Resubmit failed: ' + e.message); }
   finally { endBar(); }
+};
+
+const fetchPublicPlaylist = async (id) => {
+  setPublicPlaylistLoading(true);
+  try {
+    const res = await fetch(`${API}/playlists/public/${id}`);
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error);
+    setPublicPlaylist(data);
+    goTo('public-playlist');
+  } catch (e) { setError('Playlist not found: ' + e.message); }
+  finally { setPublicPlaylistLoading(false); }
+};
+
+const togglePlaylistPublic = async (id) => {
+  try {
+    const res = await apiFetch(`/me/playlists/${id}/toggle-public`, {
+      method: 'POST', headers: authHeaders()
+    });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.error);
+    await fetchMyPlaylists();
+    setInfo(json.isPublic ? 'Playlist is now public' : 'Playlist is now private');
+  } catch (e) { setError(e.message); }
 };
 
   const fetchFollowStatus = async (name) => {
@@ -1173,8 +1204,16 @@ const removeAvatar = async () => {
     const res = await fetch(`${API}/users/${encodeURIComponent(name)}`);
     const data = await res.json();
     if (!res.ok) throw new Error(data.error);
-        setPublicProfile(data);
+    setPublicProfile(data);
     if (data.user?.name) fetchFollowStatus(data.user.name);
+
+    // Also fetch public playlists
+    try {
+      const pr = await fetch(`${API}/users/${encodeURIComponent(name)}/playlists`);
+      const pls = await pr.json();
+      setProfilePlaylists(Array.isArray(pls) ? pls : []);
+    } catch { setProfilePlaylists([]); }
+
     goTo('public-profile');
   } catch (e) { setError('Profile not found: ' + e.message); }
   finally { setPublicProfileLoading(false); }
@@ -1245,6 +1284,12 @@ if (window.location.pathname.startsWith('/u/')) {
   return;
 }
 
+ // Handle public playlist URL: /playlist/:id
+  if (window.location.pathname.startsWith('/playlist/')) {
+    const plId = decodeURIComponent(window.location.pathname.slice(10));
+    fetchPublicPlaylist(plId);
+    return;
+  }
     
     fetchCategories();
     fetchVideosFiltered('all', 'newest');
@@ -2141,6 +2186,14 @@ const sortedComments = (list) => {
         >
           ✕
         </button>
+
+        <button
+  onClick={() => setShowEmbedModal(true)}
+  className="bg-[#181818] hover:bg-[#272727] border border-gray-700 rounded-full px-3 py-1.5 text-xs text-gray-300 flex items-center gap-1"
+  title="Get embed code"
+>
+  &lt;/&gt; Embed
+</button>
       </div>
 
       <div className="px-3 py-2 mb-1">
@@ -2283,14 +2336,30 @@ const sortedComments = (list) => {
       <PlaySquare className="w-6 h-6 text-red-500" />
       <h1 className="text-2xl font-bold text-white">My Playlists</h1>
     </div>
-    {!user ? <p className="text-gray-400">Sign in to see playlists.</p> : (
+    {!user ? (
+      <p className="text-gray-400">Sign in to see playlists.</p>
+    ) : myPlaylists.length === 0 ? (
+      <EmptyState
+        icon={<PlaySquare className="w-12 h-12" />}
+        title="No playlists yet"
+        subtitle="Create a playlist when you add a video to one from the watch page."
+      />
+    ) : (
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
         {myPlaylists.map(p => (
-          <div key={p.id} className="bg-[#181818] border border-gray-800 rounded-xl p-4">
+          <div key={p.id} className="bg-[#181818] border border-gray-800 rounded-xl p-4 hover:border-gray-700 transition">
             <div className="flex justify-between items-start mb-2">
-              <h3 className="font-bold text-white">
-                {p.name} {p.isWatchLater && <span className="text-xs text-amber-400">(auto)</span>}
-              </h3>
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5">
+                  <h3 className="font-bold text-white truncate">{p.name}</h3>
+                  {p.isPublic && (
+                    <span className="text-[9px] uppercase font-bold px-1.5 py-0.5 rounded bg-green-900/60 text-green-300">
+                      Public
+                    </span>
+                  )}
+                  {p.isWatchLater && <span className="text-xs text-amber-400">(auto)</span>}
+                </div>
+              </div>
               {!p.isWatchLater && (
                 <button
                   onClick={async () => {
@@ -2298,7 +2367,7 @@ const sortedComments = (list) => {
                     await apiFetch(`/me/playlists/${p.id}`, { method: 'DELETE', headers: authHeaders() });
                     fetchMyPlaylists();
                   }}
-                  className="text-red-400 hover:text-red-300 text-xs"
+                  className="text-red-400 hover:text-red-300 text-xs shrink-0"
                 >
                   Delete
                 </button>
@@ -2310,16 +2379,46 @@ const sortedComments = (list) => {
                 <img key={it.id} src={it.video?.thumbnailUrl} alt={it.video?.title} className="rounded aspect-video object-cover" />
               ))}
             </div>
-            <button
-              onClick={async () => {
-                const res = await apiFetch(`/playlists/${p.id}`, { headers: authHeaders() });
-                const data = await res.json();
-                if (data.items?.length) fetchSingleVideo(data.items[0].video.id);
-              }}
-              className="w-full text-xs bg-red-600 hover:bg-red-700 text-white py-1.5 rounded-full font-semibold"
-            >
-              Open playlist
-            </button>
+            <div className="flex gap-2">
+              <button
+                onClick={async () => {
+                  const res = await apiFetch(`/playlists/${p.id}`, { headers: authHeaders() });
+                  const data = await res.json();
+                  if (data.items?.length) fetchSingleVideo(data.items[0].video.id);
+                }}
+                className="flex-1 text-xs bg-red-600 hover:bg-red-700 text-white py-1.5 rounded-full font-semibold"
+              >
+                Open
+              </button>
+              {!p.isWatchLater && (
+                <>
+                  <button
+                    onClick={() => togglePlaylistPublic(p.id)}
+                    className={`text-xs px-3 py-1.5 rounded-full font-semibold transition ${
+                      p.isPublic
+                        ? 'bg-green-900/60 text-green-300 hover:bg-green-900'
+                        : 'bg-[#272727] text-gray-300 hover:bg-gray-700'
+                    }`}
+                    title={p.isPublic ? 'Make private' : 'Make public'}
+                  >
+                    {p.isPublic ? '🌐 Public' : '🔒 Private'}
+                  </button>
+                  {p.isPublic && (
+                    <button
+                      onClick={() => {
+                        const url = `${window.location.origin}/playlist/${p.id}`;
+                        navigator.clipboard?.writeText(url);
+                        setInfo('Playlist link copied');
+                      }}
+                      className="text-xs px-3 py-1.5 rounded-full bg-[#272727] text-gray-300 hover:bg-gray-700"
+                      title="Copy public link"
+                    >
+                      Share
+                    </button>
+                  )}
+                </>
+              )}
+            </div>
           </div>
         ))}
       </div>
@@ -3782,6 +3881,35 @@ const sortedComments = (list) => {
             ))}
           </div>
         )}
+
+                    {/* Public playlists */}
+{profilePlaylists.length > 0 && (
+  <div className="mt-10">
+    <h2 className="text-lg font-bold text-white mb-3">Public Playlists</h2>
+    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+      {profilePlaylists.map(pl => (
+        <div
+          key={pl.id}
+          onClick={() => fetchPublicPlaylist(pl.id)}
+          className="bg-[#181818] border border-gray-800 rounded-xl p-4 cursor-pointer hover:border-gray-700 transition"
+        >
+          <div className="grid grid-cols-2 gap-1 mb-3">
+            {(pl.items || []).slice(0, 4).map(it => (
+              <img
+                key={it.id}
+                src={it.video?.thumbnailUrl || it.video?.thumbnailUrl}
+                alt=""
+                className="rounded aspect-video object-cover"
+              />
+            ))}
+          </div>
+          <h3 className="font-bold text-white">{pl.name}</h3>
+          <p className="text-xs text-gray-400">{pl._count?.items || 0} videos</p>
+        </div>
+      ))}
+    </div>
+  </div>
+)}
       </>
     )}
   </div>
@@ -5375,3 +5503,31 @@ function EditVideoModal({ editingVideo, setEditingVideo, categories, onSave }) {
     </div>
   );
 }
+
+{showEmbedModal && selectedVideo && (
+  <div className="fixed inset-0 z-[95] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4" onClick={() => setShowEmbedModal(false)}>
+    <div className="bg-[#181818] border border-gray-800 rounded-xl p-5 max-w-lg w-full space-y-3" onClick={(e) => e.stopPropagation()}>
+      <h3 className="font-bold text-white">Embed this video</h3>
+      <p className="text-xs text-gray-400">Copy this iframe and paste it into any HTML page.</p>
+      <textarea
+        readOnly
+        value={`<iframe src="${window.location.origin}/embed/${selectedVideo.id}" width="560" height="315" frameborder="0" allow="autoplay; fullscreen; encrypted-media; picture-in-picture" allowfullscreen></iframe>`}
+        rows={5}
+        className="w-full bg-[#121212] border border-gray-700 p-2 rounded-lg text-xs text-gray-300 font-mono"
+      />
+      <div className="flex justify-end gap-2">
+        <button onClick={() => setShowEmbedModal(false)} className="px-4 py-1.5 rounded-full text-sm bg-[#272727] text-gray-200">Close</button>
+        <button
+          onClick={() => {
+            const code = `<iframe src="${window.location.origin}/embed/${selectedVideo.id}" width="560" height="315" frameborder="0" allow="autoplay; fullscreen; encrypted-media; picture-in-picture" allowfullscreen></iframe>`;
+            navigator.clipboard?.writeText(code);
+            setInfo('Embed code copied');
+          }}
+          className="px-4 py-1.5 rounded-full text-sm bg-red-600 text-white font-semibold"
+        >
+          Copy code
+        </button>
+      </div>
+    </div>
+  </div>
+)}
