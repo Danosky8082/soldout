@@ -2373,9 +2373,9 @@ app.post('/api/live/start', authRequired, async (req, res) => {
       playbackId: live.muxPlaybackId
     });
   } catch (err) {
-    console.error('LIVE START failed:', err);
-    res.status(500).json({ error: err.message });
-  }
+  console.error('LIVE START failed:', err.message, err.status, err.code);
+  res.status(500).json({ error: err.message, code: err.code, status: err.status });
+}
 });
 
 // Mark stream as LIVE (called by creator after starting OBS)
