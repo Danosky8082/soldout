@@ -4359,6 +4359,33 @@ const sortedComments = (list) => {
     </div>
   </div>
 )}
+{showEmbedModal && selectedVideo && (
+  <div className="fixed inset-0 z-[95] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4" onClick={() => setShowEmbedModal(false)}>
+    <div className="bg-[#181818] border border-gray-800 rounded-xl p-5 max-w-lg w-full space-y-3" onClick={(e) => e.stopPropagation()}>
+      <h3 className="font-bold text-white">Embed this video</h3>
+      <p className="text-xs text-gray-400">Copy this iframe and paste it into any HTML page.</p>
+      <textarea
+        readOnly
+        value={`<iframe src="${window.location.origin}/embed/${selectedVideo.id}" width="560" height="315" frameborder="0" allow="autoplay; fullscreen; encrypted-media; picture-in-picture" allowfullscreen></iframe>`}
+        rows={5}
+        className="w-full bg-[#121212] border border-gray-700 p-2 rounded-lg text-xs text-gray-300 font-mono"
+      />
+      <div className="flex justify-end gap-2">
+        <button onClick={() => setShowEmbedModal(false)} className="px-4 py-1.5 rounded-full text-sm bg-[#272727] text-gray-200">Close</button>
+        <button
+          onClick={() => {
+            const code = `<iframe src="${window.location.origin}/embed/${selectedVideo.id}" width="560" height="315" frameborder="0" allow="autoplay; fullscreen; encrypted-media; picture-in-picture" allowfullscreen></iframe>`;
+            navigator.clipboard?.writeText(code);
+            setInfo('Embed code copied');
+          }}
+          className="px-4 py-1.5 rounded-full text-sm bg-red-600 text-white font-semibold"
+        >
+          Copy code
+        </button>
+      </div>
+    </div>
+  </div>
+)}
 
       <style>{`
         @keyframes progress { 0% { width: 0%; } 50% { width: 75%; } 100% { width: 100%; } }
@@ -5504,30 +5531,3 @@ function EditVideoModal({ editingVideo, setEditingVideo, categories, onSave }) {
   );
 }
 
-{showEmbedModal && selectedVideo && (
-  <div className="fixed inset-0 z-[95] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4" onClick={() => setShowEmbedModal(false)}>
-    <div className="bg-[#181818] border border-gray-800 rounded-xl p-5 max-w-lg w-full space-y-3" onClick={(e) => e.stopPropagation()}>
-      <h3 className="font-bold text-white">Embed this video</h3>
-      <p className="text-xs text-gray-400">Copy this iframe and paste it into any HTML page.</p>
-      <textarea
-        readOnly
-        value={`<iframe src="${window.location.origin}/embed/${selectedVideo.id}" width="560" height="315" frameborder="0" allow="autoplay; fullscreen; encrypted-media; picture-in-picture" allowfullscreen></iframe>`}
-        rows={5}
-        className="w-full bg-[#121212] border border-gray-700 p-2 rounded-lg text-xs text-gray-300 font-mono"
-      />
-      <div className="flex justify-end gap-2">
-        <button onClick={() => setShowEmbedModal(false)} className="px-4 py-1.5 rounded-full text-sm bg-[#272727] text-gray-200">Close</button>
-        <button
-          onClick={() => {
-            const code = `<iframe src="${window.location.origin}/embed/${selectedVideo.id}" width="560" height="315" frameborder="0" allow="autoplay; fullscreen; encrypted-media; picture-in-picture" allowfullscreen></iframe>`;
-            navigator.clipboard?.writeText(code);
-            setInfo('Embed code copied');
-          }}
-          className="px-4 py-1.5 rounded-full text-sm bg-red-600 text-white font-semibold"
-        >
-          Copy code
-        </button>
-      </div>
-    </div>
-  </div>
-)}
