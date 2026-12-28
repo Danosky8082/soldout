@@ -628,8 +628,7 @@ export default function App() {
 
   const [profilePlaylists, setProfilePlaylists] = useState([]);
 
-  const [showEmbedModal, setShowEmbedModal] = useState(false);
-
+  
   const [user, setUser] = useState(null);
   const [authMode, setAuthMode] = useState('login');
   const [authForm, setAuthForm] = useState({ name: '', email: '', password: '' });
@@ -714,6 +713,7 @@ const [coins, setCoins] = useState(0);
 const [tipAmount, setTipAmount] = useState(5);
 const [tipMessage, setTipMessage] = useState('');
 const [showTipModal, setShowTipModal] = useState(false);
+const [showEmbedModal, setShowEmbedModal] = useState(false);
 const [earnings, setEarnings] = useState({ tips: [], total: 0 });
 
 const [pushEnabled, setPushEnabled] = useState(false);
