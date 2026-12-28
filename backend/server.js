@@ -2131,7 +2131,6 @@ app.get('/api/me/analytics', authRequired, async (req, res) => {
   try {
     const userId = req.user.id;
 
-    // All approved + all status videos for this user
     const videos = await prisma.video.findMany({
       where: { userId },
       orderBy: { createdAt: 'desc' },
@@ -2142,7 +2141,15 @@ app.get('/api/me/analytics', authRequired, async (req, res) => {
 
     const approvedVideos = videos.filter(v => v.status === 'APPROVED');
 
-    // Totals
+    let tipsReceivedKobo = 0;
+    try {
+      const agg = await prisma.tip.aggregate({
+        where: { receiverId: userId, status: 'COMPLETED' },
+        _sum: { amountKobo: true }
+      });
+      tipsReceivedKobo = agg._sum?.amountKobo || 0;
+    } catch (e) { /* Tip table may be empty or missing amountKobo */ }
+
     const totals = {
       videos: videos.length,
       approved: approvedVideos.length,
@@ -2152,33 +2159,25 @@ app.get('/api/me/analytics', authRequired, async (req, res) => {
       likes: videos.reduce((s, v) => s + (v._count?.likes || 0), 0),
       comments: videos.reduce((s, v) => s + (v._count?.comments || 0), 0),
       soundtracks: videos.reduce((s, v) => s + (v._count?.soundtracks || 0), 0),
-      followers: await prisma.follow.count({ where: { followingId: userId } }),
-      following: await prisma.follow.count({ where: { followerId: userId } }),
-      tipsReceivedKobo: (await prisma.tip.aggregate({
-        where: { receiverId: userId, status: 'COMPLETED' },
-        _sum: { amountKobo: true }
-      }))._sum.amountKobo || 0
+      followers: await prisma.follow.count({ where: { followingId: userId } }).catch(() => 0),
+      following: await prisma.follow.count({ where: { followerId: userId } }).catch(() => 0),
+      tipsReceivedKobo
     };
 
-    // Views over time — group by day for last 30 days (approximate using createdAt)
-    // Since we don't have a per-view event log, we'll approximate by video creation date.
-    // For a real "views over time" chart, add a ViewEvent table later.
+    // Views trend — last 30 days
     const viewsByDay = {};
     const now = new Date();
     for (let i = 29; i >= 0; i--) {
       const d = new Date(now);
       d.setDate(d.getDate() - i);
-      const key = d.toISOString().slice(0, 10);
-      viewsByDay[key] = 0;
+      viewsByDay[d.toISOString().slice(0, 10)] = 0;
     }
-    // Distribute each video's views across last 30 days based on creation date
     approvedVideos.forEach(v => {
       const key = new Date(v.createdAt).toISOString().slice(0, 10);
       if (key in viewsByDay) viewsByDay[key] += v.views || 0;
     });
     const viewsTrend = Object.entries(viewsByDay).map(([date, views]) => ({ date, views }));
 
-    // Top videos by views
     const topVideos = [...approvedVideos]
       .sort((a, b) => (b.views || 0) - (a.views || 0))
       .slice(0, 5)
@@ -2192,7 +2191,6 @@ app.get('/api/me/analytics', authRequired, async (req, res) => {
         createdAt: v.createdAt
       }));
 
-    // Engagement rate per video (likes + comments) / views * 100
     const engagementRate = approvedVideos.length
       ? approvedVideos.reduce((s, v) => {
           const views = v.views || 0;
