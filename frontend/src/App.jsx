@@ -189,24 +189,20 @@ function VideoCard({ video, onOpen, compact = false }) {
     setHovering(true);
     const v = videoRef.current;
     if (!v) return;
-    v.muted = true;
-    setMuted(true);
+    v.muted = true; setMuted(true);
     try { v.currentTime = 0; } catch {}
     v.play().catch(() => {});
   };
-
   const handleLeave = () => {
     setHovering(false);
     const v = videoRef.current;
     if (v) { v.pause(); try { v.currentTime = 0; } catch {} }
   };
-
   const toggleSound = (e) => {
     e.stopPropagation();
     const v = videoRef.current;
     if (!v) return;
-    v.muted = !v.muted;
-    setMuted(v.muted);
+    v.muted = !v.muted; setMuted(v.muted);
     if (v.paused) v.play().catch(() => {});
   };
 
@@ -215,9 +211,9 @@ function VideoCard({ video, onOpen, compact = false }) {
       onClick={() => onOpen(video.id)}
       onMouseEnter={handleEnter}
       onMouseLeave={handleLeave}
-      className="cursor-pointer group animate-cardin"
+      className="cursor-pointer group animate-cardin card-lift"
     >
-      <div className={`relative rounded-xl overflow-hidden aspect-video bg-black w-full ${compact ? '' : 'max-w-full sm:max-w-[260px]'}`}>
+      <div className={`relative rounded-2xl overflow-hidden aspect-video bg-black w-full ${compact ? '' : 'shadow-lg'}`}>
         {!imgLoaded && (
           <div className="absolute inset-0 bg-gradient-to-r from-gray-900 via-gray-800 to-gray-900 animate-shimmer" />
         )}
@@ -226,7 +222,7 @@ function VideoCard({ video, onOpen, compact = false }) {
           src={video.thumbnailUrl}
           alt={video.title}
           onLoad={() => setImgLoaded(true)}
-          className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-500 ${imgLoaded ? 'opacity-100' : 'opacity-0'} ${hovering ? 'opacity-0' : 'opacity-100'}`}
+          className={`absolute inset-0 w-full h-full object-cover thumb-zoom transition-opacity duration-500 ${imgLoaded ? 'opacity-100' : 'opacity-0'} ${hovering ? 'opacity-0' : 'opacity-100'}`}
         />
 
         <video
@@ -240,41 +236,55 @@ function VideoCard({ video, onOpen, compact = false }) {
           className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-300 ${hovering ? 'opacity-100' : 'opacity-0'}`}
         />
 
-        <span className="absolute bottom-1.5 right-1.5 bg-black/80 text-white text-[10px] px-1.5 py-0.5 rounded">
+        {/* Gradient overlay at bottom for legibility */}
+        <div className="absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-black/80 to-transparent pointer-events-none" />
+
+        {/* Duration pill */}
+        <span className="absolute bottom-2 right-2 bg-black/80 backdrop-blur text-white text-[11px] font-semibold px-2 py-0.5 rounded-md">
           {video.duration}
         </span>
 
+        {/* Hover sound toggle */}
         {hovering && (
           <button
             onClick={toggleSound}
-            className="absolute bottom-1.5 left-1.5 bg-black/70 hover:bg-black text-white p-1.5 rounded-full z-10"
+            className="absolute bottom-2 left-2 bg-black/70 hover:bg-black text-white p-1.5 rounded-full z-10 backdrop-blur"
             title={muted ? 'Unmute' : 'Mute'}
           >
             {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
           </button>
         )}
+
+        {/* Hover play indicator center */}
+        {hovering && (
+          <div className="absolute inset-0 flex items-center justify-center pointer-events-none hover-overlay">
+            <div className="w-12 h-12 rounded-full bg-white/90 flex items-center justify-center shadow-2xl">
+              <PlaySquare className="w-6 h-6 text-black" />
+            </div>
+          </div>
+        )}
       </div>
 
       {!compact && (
         <>
-          <h3 className="font-semibold mt-2 line-clamp-2 text-sm text-gray-100 max-w-full sm:max-w-[260px]">{video.title}</h3>
-          <p className="text-xs text-gray-400">
-  {formatViews(video.views)} views • {video._count?.likes || 0} likes • {video._count?.comments || 0} comments
-</p>
+          <h3 className="font-semibold mt-3 line-clamp-2 text-sm text-white leading-snug">{video.title}</h3>
+          <p className="text-xs text-gray-400 mt-1">
+            {formatViews(video.views)} views • {video._count?.likes || 0} likes
+          </p>
           {video._count?.soundtracks > 0 && (
-  <p className="text-[11px] text-purple-400">
-    ♪ {video._count.soundtracks} soundtrack{video._count.soundtracks > 1 ? 's' : ''}
-  </p>
-)}
-{video.categories?.length > 0 && (
-  <div className="flex gap-1 mt-1 flex-wrap">
-    {video.categories.slice(0, 2).map(({ category }) => (
-      <span key={category.id} className="text-[10px] px-1.5 py-0.5 rounded bg-gray-800 text-gray-300">
-        {category.name}
-      </span>
-    ))}
-  </div>
-)}
+            <p className="text-[11px] text-purple-400 mt-0.5">
+              ♪ {video._count.soundtracks} soundtrack{video._count.soundtracks > 1 ? 's' : ''}
+            </p>
+          )}
+          {video.categories?.length > 0 && (
+            <div className="flex gap-1 mt-2 flex-wrap">
+              {video.categories.slice(0, 2).map(({ category }) => (
+                <span key={category.id} className="text-[10px] px-2 py-0.5 rounded-full bg-gray-800/80 text-gray-300 border border-gray-700/60">
+                  {category.name}
+                </span>
+              ))}
+            </div>
+          )}
         </>
       )}
     </div>
@@ -448,27 +458,30 @@ function ShortsFeed({ shorts, onOpen, onLike, user, requireAuth, onRefresh }) {
 function ShortsRail({ shorts, onOpen, onOpenFeed }) {
   if (!shorts.length) return null;
   return (
-    <div className="mb-6">
-      <div className="flex items-center justify-between mb-3">
-        <div className="flex items-center gap-2">
-          <div className="w-7 h-7 rounded-lg bg-gradient-to-tr from-red-600 to-amber-500 flex items-center justify-center">
+    <div className="mb-8">
+      <div className="flex items-center justify-between mb-4">
+        <div className="flex items-center gap-2.5">
+          <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-red-600 to-amber-500 flex items-center justify-center shadow-lg shadow-red-900/40">
             <PlaySquare className="w-4 h-4 text-white" />
           </div>
-          <h3 className="text-base font-bold text-white">Shorts</h3>
+          <div>
+            <h3 className="text-base font-bold text-white leading-none">Shorts</h3>
+            <p className="text-[10px] text-gray-500 mt-0.5">Short clips · swipe to watch</p>
+          </div>
         </div>
         <button
           onClick={onOpenFeed}
-          className="text-xs font-semibold text-gray-300 hover:text-white bg-[#181818] hover:bg-[#272727] border border-gray-800 rounded-full px-3 py-1.5 transition flex items-center gap-1"
+          className="text-xs font-semibold text-gray-300 hover:text-white bg-[#181818] hover:bg-[#272727] border border-gray-800 rounded-full px-3 py-1.5 transition flex items-center gap-1.5"
         >
-          View all <span className="text-red-400">→</span>
+          View all <span className="text-red-400 text-sm">→</span>
         </button>
       </div>
 
       <div className="relative">
-        <div className="pointer-events-none absolute left-0 top-0 bottom-2 w-6 bg-gradient-to-r from-[#0f0f0f] to-transparent z-10" />
-        <div className="pointer-events-none absolute right-0 top-0 bottom-2 w-6 bg-gradient-to-l from-[#0f0f0f] to-transparent z-10" />
+        <div className="pointer-events-none absolute left-0 top-0 bottom-2 w-12 bg-gradient-to-r from-[#0f0f0f] to-transparent z-10" />
+        <div className="pointer-events-none absolute right-0 top-0 bottom-2 w-12 bg-gradient-to-l from-[#0f0f0f] to-transparent z-10" />
 
-        <div className="flex gap-3 overflow-x-auto pb-2 snap-x category-scroll">
+        <div className="flex gap-4 overflow-x-auto pb-3 snap-x category-scroll">
           {shorts.map(v => (
             <ShortsRailCard key={v.id} video={v} onOpen={onOpen} />
           ))}
@@ -500,8 +513,7 @@ function ShortsRailCard({ video, onOpen }) {
     e.stopPropagation();
     const v = videoRef.current;
     if (!v) return;
-    v.muted = !v.muted;
-    setMuted(v.muted);
+    v.muted = !v.muted; setMuted(v.muted);
     if (v.paused) v.play().catch(() => {});
   };
 
@@ -510,9 +522,9 @@ function ShortsRailCard({ video, onOpen }) {
       onClick={() => onOpen(video.id)}
       onMouseEnter={handleEnter}
       onMouseLeave={handleLeave}
-      className="snap-start shrink-0 w-[150px] sm:w-[170px] cursor-pointer group"
+      className="snap-start shrink-0 w-[150px] sm:w-[180px] cursor-pointer group"
     >
-      <div className="relative rounded-xl overflow-hidden bg-black aspect-[9/16] shadow-lg group-hover:shadow-red-900/30 group-hover:scale-[1.02] transition-all duration-200">
+      <div className="relative rounded-2xl overflow-hidden bg-black aspect-[9/16] shadow-lg shorts-glow">
         <img
           src={video.thumbnailUrl}
           alt={video.title}
@@ -529,29 +541,36 @@ function ShortsRailCard({ video, onOpen }) {
           className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-300 ${hovering ? 'opacity-100' : 'opacity-0'}`}
         />
 
-        <div className="absolute bottom-0 left-0 right-0 h-20 bg-gradient-to-t from-black/90 via-black/40 to-transparent" />
+        {/* Bottom gradient */}
+        <div className="absolute bottom-0 left-0 right-0 h-24 bg-gradient-to-t from-black via-black/70 to-transparent" />
+        {/* Top gradient for badges */}
+        <div className="absolute top-0 left-0 right-0 h-14 bg-gradient-to-b from-black/60 to-transparent" />
 
-        <span className="absolute top-2 right-2 bg-black/70 backdrop-blur text-white text-[10px] px-1.5 py-0.5 rounded font-semibold">
+        {/* Duration badge */}
+        <span className="absolute top-2.5 right-2.5 bg-black/70 backdrop-blur text-white text-[10px] font-bold px-2 py-0.5 rounded-md">
           {video.duration}
         </span>
 
-        <span className="absolute top-2 left-2 bg-black/70 backdrop-blur text-white text-[10px] px-1.5 py-0.5 rounded flex items-center gap-1">
-          <ThumbsUp className="w-2.5 h-2.5" /> {video._count?.likes || 0}
+        {/* Like badge */}
+        <span className="absolute top-2.5 left-2.5 bg-black/70 backdrop-blur text-white text-[10px] px-2 py-0.5 rounded-md flex items-center gap-1 font-semibold">
+          <ThumbsUp className="w-2.5 h-2.5 text-red-400" /> {video._count?.likes || 0}
         </span>
 
+        {/* Mute toggle on hover */}
         {hovering && (
           <button
             onClick={toggleSound}
-            className="absolute bottom-2 right-2 bg-black/70 hover:bg-black text-white p-1.5 rounded-full z-10"
+            className="absolute bottom-16 right-2.5 bg-black/70 hover:bg-black text-white p-1.5 rounded-full z-10 backdrop-blur"
             title={muted ? 'Unmute' : 'Mute'}
           >
             {muted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
           </button>
         )}
 
-        <div className="absolute bottom-0 left-0 right-0 p-2 z-10">
-          <p className="text-[11px] font-bold text-white line-clamp-2 leading-tight">{video.title}</p>
-          <p className="text-[10px] text-gray-300 mt-0.5 truncate">@{video.user?.name || 'creator'}</p>
+        {/* Title + creator */}
+        <div className="absolute bottom-0 left-0 right-0 p-2.5 z-10">
+          <p className="text-[11px] font-bold text-white line-clamp-2 leading-tight drop-shadow">{video.title}</p>
+          <p className="text-[10px] text-gray-300 mt-1 truncate font-medium">@{video.user?.name || 'creator'}</p>
         </div>
       </div>
     </div>
@@ -1908,20 +1927,20 @@ const sortedComments = (list) => {
 />
           <div onClick={() => goTo('home')}><SoldoutLogo /></div>
   </div>
-        <div className="hidden md:flex items-center w-1/3 relative">
-  <div className="flex w-full">
+        <div className="hidden md:flex items-center w-1/3 max-w-xl relative">
+  <div className="flex w-full group">
     <input
       value={searchQuery}
       onChange={(e) => handleSearchInput(e.target.value)}
       onFocus={() => { if (searchQuery.trim().length >= 2) setShowSuggestions(true); }}
       onBlur={() => setTimeout(() => setShowSuggestions(false), 150)}
       onKeyDown={(e) => { if (e.key === 'Enter') { runSearch(searchQuery); } }}
-      placeholder="Search videos, soundtracks..."
-      className="w-full bg-[#121212] border border-gray-700 rounded-l-full px-4 py-1.5 text-gray-200 focus:outline-none focus:ring-2 focus:ring-red-500"
+      placeholder="Search videos, soundtracks, creators..."
+      className="w-full bg-[#121212] border border-gray-800 rounded-l-full px-5 py-2 text-sm text-gray-200 placeholder-gray-500 focus:outline-none focus:border-red-600 focus:ring-2 focus:ring-red-600/30 transition"
     />
     <button
       onClick={() => runSearch(searchQuery)}
-      className="bg-[#272727] border border-l-0 border-gray-700 rounded-r-full px-5 py-1.5 text-gray-200"
+      className="bg-[#1a1a1a] border border-l-0 border-gray-800 rounded-r-full px-5 py-2 text-gray-300 hover:bg-red-600 hover:border-red-600 hover:text-white transition"
     >
       <Search className="w-4 h-4" />
     </button>
@@ -2115,23 +2134,42 @@ const sortedComments = (list) => {
         </button>
       </div>
 
-      <SidebarBtn icon={<Home />} label="Home" active={page === 'home'} onClick={() => { goTo('home'); setMobileNavOpen(false); }} />
+      <div className="px-3 py-2 mb-1">
+  <p className="text-[10px] uppercase text-gray-500 font-bold tracking-wider">Browse</p>
+</div>
+<SidebarBtn icon={<Home />} label="Home" active={page === 'home'} onClick={() => { goTo('home'); setMobileNavOpen(false); }} />
 <SidebarBtn icon={<PlaySquare />} label="Shorts" active={page === 'shorts'} onClick={() => { goTo('shorts'); fetchShorts(); setMobileNavOpen(false); }} />
 <SidebarBtn icon={<Upload />} label="Upload" active={page === 'upload'} onClick={() => { goTo('upload'); setMobileNavOpen(false); }} />
 <SidebarBtn icon={<Clapperboard />} label="My Videos" active={page === 'my-videos'} onClick={() => { goTo('my-videos'); fetchMyVideos(); setMobileNavOpen(false); }} />
+{LIVE_ENABLED && (
+  <SidebarBtn icon={<PlaySquare />} label="Live" active={page === 'live'} onClick={() => { goTo('live'); fetchLiveStreams(); setMobileNavOpen(false); }} />
+)}
+
+<div className="px-3 py-2 mt-3 mb-1">
+  <p className="text-[10px] uppercase text-gray-500 font-bold tracking-wider">Library</p>
+</div>
 <SidebarBtn icon={<Clock />} label="Watch Later" active={page === 'watch-later'} onClick={() => { goTo('watch-later'); fetchMyPlaylists(); setMobileNavOpen(false); }} />
 <SidebarBtn icon={<PlaySquare />} label="Playlists" active={page === 'playlists'} onClick={() => { goTo('playlists'); fetchMyPlaylists(); setMobileNavOpen(false); }} />
+<SidebarBtn icon={<BarChart3 />} label="Analytics" active={page === 'analytics'} onClick={() => { goTo('analytics'); fetchCreatorAnalytics(); setMobileNavOpen(false); }} />
 <SidebarBtn icon={<TrendingUp />} label="Earnings" active={page === 'earnings'} onClick={() => { goTo('earnings'); fetchEarnings(); fetchCoins(); setMobileNavOpen(false); }} />
+<SidebarBtn icon={<MessageSquare />} label="Messages" active={page === 'messages'} onClick={() => { goTo('messages'); fetchDmList(); setMobileNavOpen(false); }} />
+
 {user?.role === 'ADMIN' && (
-  <SidebarBtn icon={<ShieldCheck />} label="Admin" active={page === 'admin'} onClick={() => { goTo('admin'); setMobileNavOpen(false); }} />
+  <>
+    <div className="px-3 py-2 mt-3 mb-1">
+      <p className="text-[10px] uppercase text-gray-500 font-bold tracking-wider">Admin</p>
+    </div>
+    <SidebarBtn icon={<ShieldCheck />} label="Admin" active={page === 'admin'} onClick={() => { goTo('admin'); setMobileNavOpen(false); }} />
+  </>
 )}
+
 {user && (
-  <SidebarBtn icon={<Pencil />} label="Profile" active={page === 'profile'} onClick={() => { goTo('profile'); setMobileNavOpen(false); }} />
-)}
-  <SidebarBtn icon={<BarChart3 />} label="Analytics" active={page === 'analytics'} onClick={() => { goTo('analytics'); fetchCreatorAnalytics(); }} />
-  <SidebarBtn icon={<MessageSquare />} label="Messages" active={page === 'messages'} onClick={() => { goTo('messages'); fetchDmList(); }} />
-  {LIVE_ENABLED && (
-  <SidebarBtn icon={<PlaySquare />} label="Live" active={page === 'live'} onClick={() => { goTo('live'); fetchLiveStreams(); }} />
+  <>
+    <div className="px-3 py-2 mt-3 mb-1">
+      <p className="text-[10px] uppercase text-gray-500 font-bold tracking-wider">Account</p>
+    </div>
+    <SidebarBtn icon={<Pencil />} label="Profile" active={page === 'profile'} onClick={() => { goTo('profile'); setMobileNavOpen(false); }} />
+  </>
 )}
             
     </div>
@@ -2162,25 +2200,44 @@ const sortedComments = (list) => {
 )}
 
       <div className="flex">
-       <aside className="w-56 hidden md:flex flex-col gap-1 p-3 sticky top-14 h-[calc(100vh-56px)] bg-[#181818] border-r border-gray-800">
+       <aside className="w-60 hidden md:flex flex-col gap-0.5 p-3 sticky top-14 h-[calc(100vh-56px)] bg-[#181818] border-r border-gray-800 overflow-y-auto custom-scroll">
+  <div className="px-3 py-2 mb-2">
+    <p className="text-[10px] uppercase text-gray-500 font-bold tracking-wider">Browse</p>
+  </div>
   <SidebarBtn icon={<Home />} label="Home" active={page === 'home'} onClick={() => goTo('home')} />
   <SidebarBtn icon={<PlaySquare />} label="Shorts" active={page === 'shorts'} onClick={() => { goTo('shorts'); fetchShorts(); }} />
   <SidebarBtn icon={<Upload />} label="Upload Video" active={page === 'upload'} onClick={() => goTo('upload')} />
   <SidebarBtn icon={<Clapperboard />} label="My Videos" active={page === 'my-videos'} onClick={() => { goTo('my-videos'); fetchMyVideos(); }} />
+  {LIVE_ENABLED && (
+    <SidebarBtn icon={<PlaySquare />} label="Live" active={page === 'live'} onClick={() => { goTo('live'); fetchLiveStreams(); }} />
+  )}
+
+  <div className="px-3 py-2 mt-3 mb-1">
+    <p className="text-[10px] uppercase text-gray-500 font-bold tracking-wider">Library</p>
+  </div>
   <SidebarBtn icon={<Clock />} label="Watch Later" active={page === 'watch-later'} onClick={() => { goTo('watch-later'); fetchMyPlaylists(); }} />
   <SidebarBtn icon={<PlaySquare />} label="Playlists" active={page === 'playlists'} onClick={() => { goTo('playlists'); fetchMyPlaylists(); }} />
+  <SidebarBtn icon={<BarChart3 />} label="Analytics" active={page === 'analytics'} onClick={() => { goTo('analytics'); fetchCreatorAnalytics(); }} />
   <SidebarBtn icon={<TrendingUp />} label="Earnings" active={page === 'earnings'} onClick={() => { goTo('earnings'); fetchEarnings(); fetchCoins(); }} />
+  <SidebarBtn icon={<MessageSquare />} label="Messages" active={page === 'messages'} onClick={() => { goTo('messages'); fetchDmList(); }} />
+
   {user?.role === 'ADMIN' && (
-    <SidebarBtn icon={<ShieldCheck />} label="Admin Review" active={page === 'admin'} onClick={() => goTo('admin')} />
+    <>
+      <div className="px-3 py-2 mt-3 mb-1">
+        <p className="text-[10px] uppercase text-gray-500 font-bold tracking-wider">Admin</p>
+      </div>
+      <SidebarBtn icon={<ShieldCheck />} label="Admin Review" active={page === 'admin'} onClick={() => goTo('admin')} />
+    </>
   )}
+
   {user && (
-    <SidebarBtn icon={<Pencil />} label="Profile" active={page === 'profile'} onClick={() => goTo('profile')} />
-          )}
-    <SidebarBtn icon={<BarChart3 />} label="Analytics" active={page === 'analytics'} onClick={() => { goTo('analytics'); fetchCreatorAnalytics(); }} />
-    <SidebarBtn icon={<MessageSquare />} label="Messages" active={page === 'messages'} onClick={() => { goTo('messages'); fetchDmList(); }} />
-    {LIVE_ENABLED && (
-  <SidebarBtn icon={<PlaySquare />} label="Live" active={page === 'live'} onClick={() => { goTo('live'); fetchLiveStreams(); }} />
-)}
+    <>
+      <div className="px-3 py-2 mt-3 mb-1">
+        <p className="text-[10px] uppercase text-gray-500 font-bold tracking-wider">Account</p>
+      </div>
+      <SidebarBtn icon={<Pencil />} label="Profile" active={page === 'profile'} onClick={() => goTo('profile')} />
+    </>
+  )}
 </aside>
 
 {page === 'watch-later' && (
@@ -2303,60 +2360,68 @@ const sortedComments = (list) => {
            {page === 'home' && (
   <>
     {/* Category pills */}
-    <div className="flex items-center gap-2 overflow-x-auto pb-4 category-scroll">
-      <button
-        onClick={() => selectCategory('all')}
-        className={`px-3 py-1.5 rounded-lg text-sm font-medium whitespace-nowrap transition ${activeCategory === 'all' ? 'bg-white text-black' : 'bg-[#272727] text-gray-300 hover:bg-gray-700'}`}
-      >
-        All
-      </button>
+    <div className="flex items-center gap-2 overflow-x-auto pb-5 category-scroll">
+  <button
+    onClick={() => selectCategory('all')}
+    className={`px-4 py-2 rounded-full text-sm font-semibold whitespace-nowrap transition cat-pill ${
+      activeCategory === 'all'
+        ? 'bg-white text-black shadow-lg'
+        : 'bg-[#1a1a1a] border border-gray-800 text-gray-300 hover:bg-[#272727] hover:border-gray-700'
+    }`}
+  >
+    All
+  </button>
 
-      {/* Following quick filter */}
-      <button
-        onClick={() => {
-          setActiveCategory('following');
-          if (user) fetchFollowingFeed();
-        }}
-        className={`px-3 py-1.5 rounded-lg text-sm font-medium whitespace-nowrap transition ${activeCategory === 'following' ? 'bg-white text-black' : 'bg-[#272727] text-gray-300 hover:bg-gray-700'}`}
-      >
-        Following
-      </button>
+  <button
+    onClick={() => { setActiveCategory('following'); if (user) fetchFollowingFeed(); }}
+    className={`px-4 py-2 rounded-full text-sm font-semibold whitespace-nowrap transition cat-pill ${
+      activeCategory === 'following'
+        ? 'bg-white text-black shadow-lg'
+        : 'bg-[#1a1a1a] border border-gray-800 text-gray-300 hover:bg-[#272727] hover:border-gray-700'
+    }`}
+  >
+    Following
+  </button>
 
-      {categories.filter(c => c.slug !== 'shorts').slice(0, 12).map(c => (
-        <button
-          key={c.id}
-          onClick={() => selectCategory(c.slug)}
-          className={`px-3 py-1.5 rounded-lg text-sm font-medium whitespace-nowrap transition ${activeCategory === c.slug ? 'bg-white text-black' : 'bg-[#272727] text-gray-300 hover:bg-gray-700'}`}
-        >
-          {c.name}
-        </button>
+  {categories.filter(c => c.slug !== 'shorts').slice(0, 12).map(c => (
+    <button
+      key={c.id}
+      onClick={() => selectCategory(c.slug)}
+      className={`px-4 py-2 rounded-full text-sm font-semibold whitespace-nowrap transition cat-pill ${
+        activeCategory === c.slug
+          ? 'bg-white text-black shadow-lg'
+          : 'bg-[#1a1a1a] border border-gray-800 text-gray-300 hover:bg-[#272727] hover:border-gray-700'
+      }`}
+    >
+      {c.name}
+    </button>
+  ))}
+
+  {categories.filter(c => c.slug !== 'shorts').length > 12 && (
+    <select
+      value={categories.some(c => c.slug === activeCategory) && !categories.slice(0, 12).some(c => c.slug === activeCategory) ? activeCategory : ''}
+      onChange={(e) => e.target.value && selectCategory(e.target.value)}
+      className="bg-[#1a1a1a] border border-gray-800 rounded-full px-4 py-2 text-xs text-gray-300"
+    >
+      <option value="">More ▾</option>
+      {categories.filter(c => c.slug !== 'shorts').slice(12).map(c => (
+        <option key={c.id} value={c.slug}>{c.name}</option>
       ))}
+    </select>
+  )}
 
-      {categories.filter(c => c.slug !== 'shorts').length > 12 && (
-        <select
-          value={categories.some(c => c.slug === activeCategory) && !categories.slice(0, 12).some(c => c.slug === activeCategory) ? activeCategory : ''}
-          onChange={(e) => e.target.value && selectCategory(e.target.value)}
-          className="bg-[#272727] border border-gray-700 rounded-lg px-2 py-1.5 text-xs text-gray-300"
-        >
-          <option value="">More ▾</option>
-          {categories.filter(c => c.slug !== 'shorts').slice(12).map(c => (
-            <option key={c.id} value={c.slug}>{c.name}</option>
-          ))}
-        </select>
-      )}
-
-      <div className="ml-auto flex items-center gap-2 shrink-0">
-        <select
-          value={sortBy}
-          onChange={(e) => { setSortBy(e.target.value); fetchVideosFiltered(activeCategory, e.target.value); }}
-          className="bg-[#181818] border border-gray-700 rounded-lg px-2 py-1.5 text-xs text-gray-300"
-        >
-          <option value="newest">Newest</option>
-          <option value="views">Most Viewed</option>
-          <option value="oldest">Oldest</option>
-        </select>
-      </div>
-    </div>
+  <div className="ml-auto flex items-center gap-2 shrink-0">
+    <select
+      value={sortBy}
+      onChange={(e) => { setSortBy(e.target.value); fetchVideosFiltered(activeCategory, e.target.value); }}
+      className="bg-[#1a1a1a] border border-gray-800 rounded-full px-3 py-2 text-xs text-gray-300 hover:border-gray-700"
+    >
+      <option value="newest">Newest</option>
+      <option value="views">Most Viewed</option>
+      <option value="oldest">Oldest</option>
+    </select>
+  </div>
+</div>
 
     {/* Shorts rail */}
     <ShortsRail
@@ -2367,29 +2432,59 @@ const sortedComments = (list) => {
 
     {/* Continue Watching */}
     {user && continueWatching.length > 0 && (
-      <div className="mb-6">
-        <div className="flex items-center gap-2 mb-2">
-          <Clock className="w-4 h-4 text-red-500" />
-          <h3 className="text-sm font-bold text-white">Continue Watching</h3>
-        </div>
-        <div className="flex gap-4 overflow-x-auto pb-2 category-scroll">
-          {continueWatching.map(v => (
-            <div key={v.id} onClick={() => fetchSingleVideo(v.id)} className="w-56 shrink-0 cursor-pointer group">
-              <div className="relative rounded-xl overflow-hidden aspect-video bg-black">
-                <img src={v.thumbnailUrl} alt={v.title} className="w-full h-full object-cover" />
-                <div className="absolute bottom-0 left-0 right-0 h-1 bg-black/60">
-                  <div className="h-full bg-red-600" style={{ width: `${Math.min(100, (v.progressSec / 600) * 100)}%` }} />
-                </div>
-                <span className="absolute bottom-2 right-2 bg-black/80 text-white text-[10px] px-1.5 py-0.5 rounded flex items-center gap-1">
-                  <RotateCcw className="w-3 h-3" /> {formatTime(v.progressSec)}
-                </span>
-              </div>
-              <p className="text-xs font-semibold mt-1 line-clamp-2 text-gray-100">{v.title}</p>
-            </div>
-          ))}
-        </div>
+  <div className="mb-8">
+    <div className="flex items-center gap-2.5 mb-3">
+      <div className="w-7 h-7 rounded-lg bg-gradient-to-tr from-red-600 to-amber-500 flex items-center justify-center shadow-lg shadow-red-900/40">
+        <Clock className="w-3.5 h-3.5 text-white" />
       </div>
-    )}
+      <div>
+        <h3 className="text-sm font-bold text-white leading-none">Continue Watching</h3>
+        <p className="text-[10px] text-gray-500 mt-0.5">Pick up where you left off</p>
+      </div>
+    </div>
+    <div className="flex gap-4 overflow-x-auto pb-3 category-scroll">
+      {continueWatching.map(v => {
+        const pct = Math.min(100, Math.round((v.progressSec || 0) * 100 / 600));
+        return (
+          <div
+            key={v.id}
+            onClick={() => fetchSingleVideo(v.id)}
+            className="w-60 shrink-0 cursor-pointer group card-lift"
+          >
+            <div className="relative rounded-2xl overflow-hidden aspect-video bg-black shadow-lg">
+              <img
+                src={v.thumbnailUrl}
+                alt={v.title}
+                className="w-full h-full object-cover thumb-zoom"
+              />
+
+              {/* Hover play overlay */}
+              <div className="absolute inset-0 bg-black/30 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
+                <div className="w-12 h-12 rounded-full bg-white/90 flex items-center justify-center shadow-2xl">
+                  <PlaySquare className="w-6 h-6 text-black" />
+                </div>
+              </div>
+
+              {/* Progress bar */}
+              <div className="absolute bottom-0 left-0 right-0 h-1 bg-black/60">
+                <div
+                  className="h-full bg-gradient-to-r from-red-500 to-amber-500 progress-glow"
+                  style={{ width: `${pct}%` }}
+                />
+              </div>
+
+              {/* Time left badge */}
+              <span className="absolute bottom-2 right-2 bg-black/80 backdrop-blur text-white text-[10px] px-2 py-0.5 rounded-md flex items-center gap-1 font-semibold">
+                <RotateCcw className="w-3 h-3" /> {formatTime(v.progressSec)}
+              </span>
+            </div>
+            <p className="text-xs font-semibold mt-2 line-clamp-2 text-gray-100 leading-snug">{v.title}</p>
+          </div>
+        );
+      })}
+    </div>
+  </div>
+)}
 
     {/* Videos grid */}
     {activeCategory === 'following' ? (
@@ -4064,6 +4159,94 @@ img, video { max-width: 100%; height: auto; }
   100% { transform: scale(1); }
 }
 .like-heart { animation: likeHeart 0.4s ease; }
+
+
+/* Card hover lift */
+.card-lift {
+  transition: transform 0.25s cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 0.25s ease;
+}
+.card-lift:hover {
+  transform: translateY(-4px);
+  box-shadow: 0 12px 30px -8px rgba(220, 38, 38, 0.35), 0 0 0 1px rgba(255,255,255,0.04);
+}
+
+/* Soft glowing aura for Shorts card */
+.shorts-glow {
+  transition: transform 0.25s ease, box-shadow 0.25s ease;
+}
+.shorts-glow:hover {
+  transform: translateY(-4px) scale(1.02);
+  box-shadow: 0 20px 40px -12px rgba(220, 38, 38, 0.55);
+}
+
+/* Category pill hover */
+.cat-pill {
+  transition: background-color 0.2s, color 0.2s, transform 0.15s;
+}
+.cat-pill:hover {
+  transform: translateY(-1px);
+}
+
+/* Subtle inner ring for premium surfaces */
+.surface {
+  background: linear-gradient(180deg, #1a1a1a 0%, #141414 100%);
+  border: 1px solid #262626;
+}
+
+/* Hover overlay fade */
+.hover-overlay {
+  opacity: 0;
+  transition: opacity 0.25s ease;
+}
+.group:hover .hover-overlay {
+  opacity: 1;
+}
+
+/* Smooth image zoom */
+.thumb-zoom {
+  transition: transform 0.4s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.group:hover .thumb-zoom {
+  transform: scale(1.06);
+}
+
+/* Continue Watching progress glow */
+.progress-glow {
+  box-shadow: 0 0 12px rgba(220, 38, 38, 0.6);
+}
+
+/* Sidebar active item indicator */
+.sidebar-active {
+  position: relative;
+  background: linear-gradient(90deg, rgba(220, 38, 38, 0.15) 0%, rgba(220, 38, 38, 0.05) 100%);
+  color: #fff;
+}
+.sidebar-active::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 6px;
+  bottom: 6px;
+  width: 3px;
+  background: #dc2626;
+  border-radius: 0 3px 3px 0;
+}
+
+.sidebar-active {
+  position: relative;
+  background: linear-gradient(90deg, rgba(220, 38, 38, 0.15) 0%, rgba(220, 38, 38, 0.05) 100%);
+  color: #fff;
+}
+.sidebar-active::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 6px;
+  bottom: 6px;
+  width: 3px;
+  background: #dc2626;
+  border-radius: 0 3px 3px 0;
+}
       `}</style>
     </div>
   );
@@ -4073,7 +4256,14 @@ img, video { max-width: 100%; height: auto; }
 
 function SidebarBtn({ icon, label, active, onClick }) {
   return (
-    <button onClick={onClick} className={`flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition ${active ? 'bg-[#272727] text-white font-bold' : 'text-gray-300 hover:bg-[#272727]'}`}>
+    <button
+      onClick={onClick}
+      className={`flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-all ${
+        active
+          ? 'sidebar-active font-bold'
+          : 'text-gray-300 hover:bg-[#272727] hover:text-white'
+      }`}
+    >
       {React.cloneElement(icon, { className: 'w-5 h-5' })}{label}
     </button>
   );
