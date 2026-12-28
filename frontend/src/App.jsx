@@ -317,6 +317,13 @@ function ShortsFeed({ shorts, onOpen, onLike, user, requireAuth, onRefresh }) {
     return () => obs.disconnect();
   }, [shorts]);
 
+  useEffect(() => {
+  if (activeConv) {
+    const el = document.getElementById('dm-messages');
+    if (el) el.scrollTop = el.scrollHeight;
+  }
+}, [activeConv]);
+
   // Auto-play the active short, pause others
   useEffect(() => {
     Object.entries(videoRefs.current).forEach(([id, v]) => {
@@ -2361,67 +2368,68 @@ const sortedComments = (list) => {
   <>
     {/* Category pills */}
     <div className="flex items-center gap-2 overflow-x-auto pb-5 category-scroll">
-  <button
-    onClick={() => selectCategory('all')}
-    className={`px-4 py-2 rounded-full text-sm font-semibold whitespace-nowrap transition cat-pill ${
-      activeCategory === 'all'
-        ? 'bg-white text-black shadow-lg'
-        : 'bg-[#1a1a1a] border border-gray-800 text-gray-300 hover:bg-[#272727] hover:border-gray-700'
-    }`}
-  >
-    All
-  </button>
+      <button
+        onClick={() => selectCategory('all')}
+        className={`px-4 py-2 rounded-full text-sm font-semibold whitespace-nowrap transition cat-pill ${
+          activeCategory === 'all'
+            ? 'bg-white text-black shadow-lg'
+            : 'bg-[#1a1a1a] border border-gray-800 text-gray-300 hover:bg-[#272727] hover:border-gray-700'
+        }`}
+      >
+        All
+      </button>
 
-  <button
-    onClick={() => { setActiveCategory('following'); if (user) fetchFollowingFeed(); }}
-    className={`px-4 py-2 rounded-full text-sm font-semibold whitespace-nowrap transition cat-pill ${
-      activeCategory === 'following'
-        ? 'bg-white text-black shadow-lg'
-        : 'bg-[#1a1a1a] border border-gray-800 text-gray-300 hover:bg-[#272727] hover:border-gray-700'
-    }`}
-  >
-    Following
-  </button>
+      <button
+        onClick={() => { setActiveCategory('following'); if (user) fetchFollowingFeed(); }}
+        className={`px-4 py-2 rounded-full text-sm font-semibold whitespace-nowrap transition cat-pill ${
+          activeCategory === 'following'
+            ? 'bg-white text-black shadow-lg'
+            : 'bg-[#1a1a1a] border border-gray-800 text-gray-300 hover:bg-[#272727] hover:border-gray-700'
+        }`}
+      >
+        Following
+      </button>
 
-  {categories.filter(c => c.slug !== 'shorts').slice(0, 12).map(c => (
-    <button
-      key={c.id}
-      onClick={() => selectCategory(c.slug)}
-      className={`px-4 py-2 rounded-full text-sm font-semibold whitespace-nowrap transition cat-pill ${
-        activeCategory === c.slug
-          ? 'bg-white text-black shadow-lg'
-          : 'bg-[#1a1a1a] border border-gray-800 text-gray-300 hover:bg-[#272727] hover:border-gray-700'
-      }`}
-    >
-      {c.name}
-    </button>
-  ))}
-
-  {categories.filter(c => c.slug !== 'shorts').length > 12 && (
-    <select
-      value={categories.some(c => c.slug === activeCategory) && !categories.slice(0, 12).some(c => c.slug === activeCategory) ? activeCategory : ''}
-      onChange={(e) => e.target.value && selectCategory(e.target.value)}
-      className="bg-[#1a1a1a] border border-gray-800 rounded-full px-4 py-2 text-xs text-gray-300"
-    >
-      <option value="">More ▾</option>
-      {categories.filter(c => c.slug !== 'shorts').slice(12).map(c => (
-        <option key={c.id} value={c.slug}>{c.name}</option>
+      {categories.filter(c => c.slug !== 'shorts').slice(0, 12).map(c => (
+        <button
+          key={c.id}
+          onClick={() => selectCategory(c.slug)}
+          className={`px-4 py-2 rounded-full text-sm font-semibold whitespace-nowrap transition cat-pill ${
+            activeCategory === c.slug
+              ? 'bg-white text-black shadow-lg'
+              : 'bg-[#1a1a1a] border border-gray-800 text-gray-300 hover:bg-[#272727] hover:border-gray-700'
+          }`}
+        >
+          {c.name}
+        </button>
       ))}
-    </select>
-  )}
 
-  <div className="ml-auto flex items-center gap-2 shrink-0">
-    <select
-      value={sortBy}
-      onChange={(e) => { setSortBy(e.target.value); fetchVideosFiltered(activeCategory, e.target.value); }}
-      className="bg-[#1a1a1a] border border-gray-800 rounded-full px-3 py-2 text-xs text-gray-300 hover:border-gray-700"
-    >
-      <option value="newest">Newest</option>
-      <option value="views">Most Viewed</option>
-      <option value="oldest">Oldest</option>
-    </select>
-  </div>
-</div>
+      {categories.filter(c => c.slug !== 'shorts').length > 12 && (
+        <select
+          value={categories.some(c => c.slug === activeCategory) && !categories.slice(0, 12).some(c => c.slug === activeCategory) ? activeCategory : ''}
+          onChange={(e) => e.target.value && selectCategory(e.target.value)}
+          className="bg-[#1a1a1a] border border-gray-800 rounded-full px-4 py-2 text-xs text-gray-300"
+        >
+          <option value="">More ▾</option>
+          {categories.filter(c => c.slug !== 'shorts').slice(12).map(c => (
+            <option key={c.id} value={c.slug}>{c.name}</option>
+          ))}
+        </select>
+      )}
+
+      <div className="ml-auto flex items-center gap-2 shrink-0">
+        <select
+          value={sortBy}
+          onChange={(e) => { setSortBy(e.target.value); fetchVideosFiltered(activeCategory, e.target.value); }}
+          className="bg-[#1a1a1a] border border-gray-800 rounded-full px-3 py-2 text-xs text-gray-300 hover:border-gray-700"
+        >
+          <option value="random">🎲 Shuffle</option>
+          <option value="newest">Newest</option>
+          <option value="views">Most Viewed</option>
+          <option value="oldest">Oldest</option>
+        </select>
+      </div>
+    </div>
 
     {/* Shorts rail */}
     <ShortsRail
@@ -2432,59 +2440,46 @@ const sortedComments = (list) => {
 
     {/* Continue Watching */}
     {user && continueWatching.length > 0 && (
-  <div className="mb-8">
-    <div className="flex items-center gap-2.5 mb-3">
-      <div className="w-7 h-7 rounded-lg bg-gradient-to-tr from-red-600 to-amber-500 flex items-center justify-center shadow-lg shadow-red-900/40">
-        <Clock className="w-3.5 h-3.5 text-white" />
-      </div>
-      <div>
-        <h3 className="text-sm font-bold text-white leading-none">Continue Watching</h3>
-        <p className="text-[10px] text-gray-500 mt-0.5">Pick up where you left off</p>
-      </div>
-    </div>
-    <div className="flex gap-4 overflow-x-auto pb-3 category-scroll">
-      {continueWatching.map(v => {
-        const pct = Math.min(100, Math.round((v.progressSec || 0) * 100 / 600));
-        return (
-          <div
-            key={v.id}
-            onClick={() => fetchSingleVideo(v.id)}
-            className="w-60 shrink-0 cursor-pointer group card-lift"
-          >
-            <div className="relative rounded-2xl overflow-hidden aspect-video bg-black shadow-lg">
-              <img
-                src={v.thumbnailUrl}
-                alt={v.title}
-                className="w-full h-full object-cover thumb-zoom"
-              />
-
-              {/* Hover play overlay */}
-              <div className="absolute inset-0 bg-black/30 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
-                <div className="w-12 h-12 rounded-full bg-white/90 flex items-center justify-center shadow-2xl">
-                  <PlaySquare className="w-6 h-6 text-black" />
-                </div>
-              </div>
-
-              {/* Progress bar */}
-              <div className="absolute bottom-0 left-0 right-0 h-1 bg-black/60">
-                <div
-                  className="h-full bg-gradient-to-r from-red-500 to-amber-500 progress-glow"
-                  style={{ width: `${pct}%` }}
-                />
-              </div>
-
-              {/* Time left badge */}
-              <span className="absolute bottom-2 right-2 bg-black/80 backdrop-blur text-white text-[10px] px-2 py-0.5 rounded-md flex items-center gap-1 font-semibold">
-                <RotateCcw className="w-3 h-3" /> {formatTime(v.progressSec)}
-              </span>
-            </div>
-            <p className="text-xs font-semibold mt-2 line-clamp-2 text-gray-100 leading-snug">{v.title}</p>
+      <div className="mb-8">
+        <div className="flex items-center gap-2.5 mb-3">
+          <div className="w-7 h-7 rounded-lg bg-gradient-to-tr from-red-600 to-amber-500 flex items-center justify-center shadow-lg shadow-red-900/40">
+            <Clock className="w-3.5 h-3.5 text-white" />
           </div>
-        );
-      })}
-    </div>
-  </div>
-)}
+          <div>
+            <h3 className="text-sm font-bold text-white leading-none">Continue Watching</h3>
+            <p className="text-[10px] text-gray-500 mt-0.5">Pick up where you left off</p>
+          </div>
+        </div>
+        <div className="flex gap-4 overflow-x-auto pb-3 category-scroll">
+          {continueWatching.map(v => {
+            const pct = Math.min(100, Math.round((v.progressSec || 0) * 100 / 600));
+            return (
+              <div
+                key={v.id}
+                onClick={() => fetchSingleVideo(v.id)}
+                className="w-60 shrink-0 cursor-pointer group card-lift"
+              >
+                <div className="relative rounded-2xl overflow-hidden aspect-video bg-black shadow-lg">
+                  <img src={v.thumbnailUrl} alt={v.title} className="w-full h-full object-cover thumb-zoom" />
+                  <div className="absolute inset-0 bg-black/30 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
+                    <div className="w-12 h-12 rounded-full bg-white/90 flex items-center justify-center shadow-2xl">
+                      <PlaySquare className="w-6 h-6 text-black" />
+                    </div>
+                  </div>
+                  <div className="absolute bottom-0 left-0 right-0 h-1 bg-black/60">
+                    <div className="h-full bg-gradient-to-r from-red-500 to-amber-500 progress-glow" style={{ width: `${pct}%` }} />
+                  </div>
+                  <span className="absolute bottom-2 right-2 bg-black/80 backdrop-blur text-white text-[10px] px-2 py-0.5 rounded-md flex items-center gap-1 font-semibold">
+                    <RotateCcw className="w-3 h-3" /> {formatTime(v.progressSec)}
+                  </span>
+                </div>
+                <p className="text-xs font-semibold mt-2 line-clamp-2 text-gray-100 leading-snug">{v.title}</p>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    )}
 
     {/* Videos grid */}
     {activeCategory === 'following' ? (
@@ -2506,7 +2501,7 @@ const sortedComments = (list) => {
           subtitle="Tap Follow on any creator's profile — their new videos will appear here."
         />
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
           {followingFeed.map(v => <VideoCard key={v.id} video={v} onOpen={fetchSingleVideo} />)}
         </div>
       )
@@ -2520,7 +2515,7 @@ const sortedComments = (list) => {
         action={user ? { label: 'Upload a video', onClick: () => goTo('upload') } : undefined}
       />
     ) : (
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
         {videos.map(v => <VideoCard key={v.id} video={v} onOpen={fetchSingleVideo} />)}
       </div>
     )}
@@ -3885,59 +3880,130 @@ const sortedComments = (list) => {
 {page === 'messages' && (
   <div className="animate-fadein">
     <div className="flex items-center gap-3 mb-5">
-      <MessageSquare className="w-6 h-6 text-red-500" />
+      <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-red-600 to-amber-500 flex items-center justify-center shadow-lg shadow-red-900/40">
+        <MessageSquare className="w-4 h-4 text-white" />
+      </div>
       <h1 className="text-2xl font-bold text-white">Messages</h1>
     </div>
-    {!user ? <p className="text-gray-400">Sign in to see messages.</p> : (
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 h-[70vh]">
-        {/* Conversation list */}
-        <div className="bg-[#181818] border border-gray-800 rounded-xl overflow-y-auto">
-          {dmList.length === 0 ? (
-            <p className="text-gray-400 text-sm p-4">No messages yet.</p>
-          ) : dmList.map(c => (
-            <button
-              key={c.id}
-              onClick={() => openConversation(c.id)}
-              className={`w-full p-3 flex items-center gap-3 border-b border-gray-800 text-left hover:bg-[#272727] ${activeConv?.id === c.id ? 'bg-[#272727]' : ''}`}
-            >
-              <Avatar name={c.other.name} url={c.other.avatarUrl} size={40} />
-              <div className="flex-1 min-w-0">
-                <p className="text-sm font-semibold text-white truncate">{c.other.name}</p>
-                <p className="text-xs text-gray-400 truncate">{c.lastMessage?.text || 'No messages yet'}</p>
+
+    {!user ? (
+      <p className="text-gray-400">Sign in to see messages.</p>
+    ) : (
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 h-[72vh]">
+
+        {/* LEFT: conversation list */}
+        <div className="bg-[#181818] border border-gray-800 rounded-2xl overflow-hidden flex flex-col">
+          <div className="p-3 border-b border-gray-800">
+            <input
+              placeholder="Search conversations..."
+              className="w-full bg-[#121212] border border-gray-800 rounded-full px-4 py-2 text-xs text-gray-200 placeholder-gray-500 focus:outline-none focus:border-red-600"
+            />
+          </div>
+          <div className="flex-1 overflow-y-auto custom-scroll category-scroll">
+            {dmList.length === 0 ? (
+              <div className="flex flex-col items-center justify-center h-full text-center p-6">
+                <MessageSquare className="w-10 h-10 text-gray-700 mb-2" />
+                <p className="text-gray-400 text-sm">No messages yet</p>
+                <p className="text-gray-500 text-xs mt-1">Open a creator's profile and tap Message to start.</p>
               </div>
-              {c.unread > 0 && <span className="w-2 h-2 bg-red-500 rounded-full" />}
-            </button>
-          ))}
+            ) : dmList.map(c => (
+              <button
+                key={c.id}
+                onClick={() => openConversation(c.id)}
+                className={`w-full p-3 flex items-center gap-3 text-left hover:bg-[#272727] transition border-b border-gray-800/60 ${
+                  activeConv?.id === c.id ? 'bg-[#272727] border-l-2 border-l-red-500' : ''
+                }`}
+              >
+                <div className="relative">
+                  <Avatar name={c.other.name} url={c.other.avatarUrl} size={44} />
+                  {c.unread > 0 && (
+                    <span className="absolute -top-0.5 -right-0.5 w-3 h-3 bg-red-500 rounded-full ring-2 ring-[#181818]" />
+                  )}
+                </div>
+                <div className="flex-1 min-w-0">
+                  <p className={`text-sm truncate ${c.unread > 0 ? 'font-bold text-white' : 'font-semibold text-gray-200'}`}>
+                    {c.other.name}
+                  </p>
+                  <p className={`text-xs truncate mt-0.5 ${c.unread > 0 ? 'text-gray-300' : 'text-gray-500'}`}>
+                    {c.lastMessage?.senderName === user.name ? 'You: ' : ''}{c.lastMessage?.text || 'Start the conversation'}
+                  </p>
+                </div>
+                {c.lastMessageAt && (
+                  <span className="text-[10px] text-gray-500 shrink-0">
+                    {new Date(c.lastMessageAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                  </span>
+                )}
+              </button>
+            ))}
+          </div>
         </div>
 
-        {/* Active conversation */}
-        <div className="md:col-span-2 bg-[#181818] border border-gray-800 rounded-xl flex flex-col">
+        {/* RIGHT: active conversation */}
+        <div className="md:col-span-2 bg-[#181818] border border-gray-800 rounded-2xl flex flex-col overflow-hidden">
           {!activeConv ? (
-            <p className="text-gray-400 text-sm p-4 m-auto">Select a conversation</p>
+            <div className="flex flex-col items-center justify-center h-full text-center p-6">
+              <div className="w-16 h-16 rounded-2xl bg-[#272727] flex items-center justify-center mb-4">
+                <MessageSquare className="w-8 h-8 text-gray-600" />
+              </div>
+              <p className="text-gray-400 text-sm">Select a conversation to start chatting</p>
+              <p className="text-gray-500 text-xs mt-1">Your messages are private between you and the recipient.</p>
+            </div>
           ) : (
             <>
-              <div className="p-3 border-b border-gray-800 flex items-center gap-3">
-                <Avatar name={activeConv.other.name} url={activeConv.other.avatarUrl} size={32} />
-                <p className="font-bold text-white">{activeConv.other.name}</p>
+              {/* Header */}
+              <div className="p-3 border-b border-gray-800 flex items-center gap-3 bg-[#141414]">
+                <Avatar name={activeConv.other.name} url={activeConv.other.avatarUrl} size={40} />
+                <div className="flex-1 min-w-0">
+                  <p className="font-bold text-white truncate">{activeConv.other.name}</p>
+                  <p className="text-[11px] text-gray-500">Tap name to view profile</p>
+                </div>
               </div>
-              <div className="flex-1 overflow-y-auto p-4 space-y-2">
-                {activeConv.messages.map(m => (
-                  <div key={m.id} className={`flex ${m.sender.id === user.id ? 'justify-end' : 'justify-start'}`}>
-                    <div className={`max-w-[70%] px-3 py-2 rounded-2xl text-sm ${m.sender.id === user.id ? 'bg-red-600 text-white' : 'bg-[#272727] text-gray-200'}`}>
-                      {m.text}
+
+              {/* Messages */}
+              <div className="flex-1 overflow-y-auto p-4 space-y-3 custom-scroll category-scroll" id="dm-messages">
+                {activeConv.messages.length === 0 && (
+                  <p className="text-center text-gray-500 text-xs py-8">No messages yet — say hi 👋</p>
+                )}
+                {activeConv.messages.map((m, i) => {
+                  const mine = m.sender.id === user.id;
+                  const prev = activeConv.messages[i - 1];
+                  const showAvatar = !mine && (!prev || prev.sender.id !== m.sender.id);
+                  return (
+                    <div key={m.id} className={`flex items-end gap-2 ${mine ? 'justify-end' : 'justify-start'}`}>
+                      {!mine && (
+                        <div className={`w-7 shrink-0 ${showAvatar ? 'opacity-100' : 'opacity-0'}`}>
+                          <Avatar name={m.sender.name} url={m.sender.avatarUrl} size={28} />
+                        </div>
+                      )}
+                      <div className={`max-w-[70%] px-4 py-2 rounded-2xl text-sm ${
+                        mine
+                          ? 'bg-gradient-to-tr from-red-600 to-red-500 text-white rounded-br-md shadow-lg shadow-red-900/30'
+                          : 'bg-[#272727] text-gray-100 rounded-bl-md'
+                      }`}>
+                        <p className="break-words">{m.text}</p>
+                        <p className={`text-[10px] mt-1 ${mine ? 'text-red-100/70' : 'text-gray-500'}`}>
+                          {new Date(m.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                        </p>
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
-              <form onSubmit={sendDm} className="p-3 border-t border-gray-800 flex gap-2">
+
+              {/* Input */}
+              <form onSubmit={sendDm} className="p-3 border-t border-gray-800 bg-[#141414] flex gap-2">
                 <input
                   value={dmText}
                   onChange={(e) => setDmText(e.target.value)}
                   placeholder="Type a message..."
-                  className="flex-1 bg-[#121212] border border-gray-700 p-2 rounded-full text-sm text-gray-100"
+                  className="flex-1 bg-[#121212] border border-gray-800 rounded-full px-4 py-2.5 text-sm text-gray-100 focus:outline-none focus:border-red-600 focus:ring-2 focus:ring-red-600/20"
                 />
-                <button type="submit" className="bg-red-600 hover:bg-red-700 text-white px-4 rounded-full text-sm font-semibold">
-                  Send
+                <button
+                  type="submit"
+                  disabled={!dmText.trim()}
+                  className="bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white px-5 rounded-full text-sm font-semibold transition flex items-center gap-1.5"
+                >
+                  <Send className="w-4 h-4" /> Send
                 </button>
               </form>
             </>
@@ -4312,6 +4378,24 @@ img, video { max-width: 100%; height: auto; }
   border-radius: 0 3px 3px 0;
 }
   kbd { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+
+  /* Category pill hover */
+.cat-pill { transition: background-color 0.2s, color 0.2s, transform 0.15s, box-shadow 0.2s; }
+.cat-pill:hover { transform: translateY(-1px); }
+
+/* Card lift */
+.card-lift { transition: transform 0.25s cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 0.25s ease; }
+.card-lift:hover {
+  transform: translateY(-4px);
+  box-shadow: 0 12px 30px -8px rgba(220, 38, 38, 0.35), 0 0 0 1px rgba(255,255,255,0.04);
+}
+
+/* Image zoom on hover */
+.thumb-zoom { transition: transform 0.4s cubic-bezier(0.2, 0.8, 0.2, 1); }
+.group:hover .thumb-zoom { transform: scale(1.06); }
+
+/* Progress glow */
+.progress-glow { box-shadow: 0 0 12px rgba(220, 38, 38, 0.6); }
       `}</style>
     </div>
   );

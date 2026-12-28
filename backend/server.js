@@ -342,7 +342,7 @@ app.get('/api/videos', async (req, res) => {
       sort === 'oldest' ? { createdAt: 'asc' } :
       { createdAt: 'desc' };
 
-    const videos = await prisma.video.findMany({
+    let videos = await prisma.video.findMany({
       where,
       orderBy,
       take: Math.min(Number(limit) || 24, 60),
@@ -353,6 +353,15 @@ app.get('/api/videos', async (req, res) => {
         categories: { include: { category: true } }
       }
     });
+
+    // Shuffle in JS when random sort requested
+    if (sort === 'random') {
+      for (let i = videos.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [videos[i], videos[j]] = [videos[j], videos[i]];
+      }
+    }
+
     res.json(videos);
   } catch (err) {
     console.error('GET /api/videos failed:', err);
