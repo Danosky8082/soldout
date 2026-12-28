@@ -2552,196 +2552,244 @@ const sortedComments = (list) => {
     <div className={theater ? 'space-y-4' : 'lg:col-span-2 space-y-4 sm:space-y-6 min-w-0'}>
 
       {/* Video player container */}
-      <div className="rounded-xl overflow-hidden bg-black aspect-video relative group">
-        <video
-          data-watch-player="1"
-          src={selectedVideo.videoUrl}
-          controls
-          className="w-full h-full"
-          onLoadedMetadata={(e) => {
-            if (selectedVideo.progressSec && selectedVideo.progressSec > 2) {
-              try { e.target.currentTime = selectedVideo.progressSec; } catch {}
-            }
-            try { e.target.playbackRate = playbackRate; } catch {}
-          }}
-          onTimeUpdate={(e) => {
-            const t = e.target.currentTime;
-            const d = e.target.duration || 0;
-            if (Math.floor(t) % 5 === 0 && t > 0) saveProgress(selectedVideo.id, t, d);
-          }}
-          onPause={(e) => saveProgress(selectedVideo.id, e.target.currentTime, e.target.duration || 0)}
-          onRateChange={(e) => setPlaybackRate(e.target.playbackRate)}
-          onEnded={(e) => {
-            saveProgress(selectedVideo.id, e.target.duration || 0, e.target.duration || 0);
-            setContinueWatching(prev => prev.filter(x => x.id !== selectedVideo.id));
-            handleAutoNext();
-          }}
-        />
-      </div>
-
-      {/* Control bar: speed · PiP · theater · share · auto-next */}
-      <div className="flex flex-wrap items-center gap-2 -mt-1">
-        <select
-          value={playbackRate}
-          onChange={(e) => {
-            const r = Number(e.target.value);
-            setPlaybackRate(r);
-            const v = document.querySelector('video[data-watch-player="1"]');
-            if (v) v.playbackRate = r;
-          }}
-          className="bg-[#181818] border border-gray-700 rounded-lg px-2 py-1 text-xs text-gray-300"
-          title="Playback speed"
-        >
-          {[0.5, 0.75, 1, 1.25, 1.5, 1.75, 2].map(r => (
-            <option key={r} value={r}>{r}x</option>
-          ))}
-        </select>
-
-        <button
-          onClick={async () => {
-            const v = document.querySelector('video[data-watch-player="1"]');
-            if (!v) return;
-            try {
-              if (document.pictureInPictureElement) await document.exitPictureInPicture();
-              else await v.requestPictureInPicture();
-            } catch { /* PiP unsupported */ }
-          }}
-          className="bg-[#181818] hover:bg-[#272727] border border-gray-700 rounded-lg px-2 py-1 text-xs text-gray-300 flex items-center gap-1"
-          title="Picture in Picture"
-        >
-          <PlaySquare className="w-3.5 h-3.5" /> PiP
-        </button>
-
-        <button
-          onClick={() => setTheater(t => !t)}
-          className={`border rounded-lg px-2 py-1 text-xs flex items-center gap-1 ${theater ? 'bg-red-600 border-red-600 text-white' : 'bg-[#181818] hover:bg-[#272727] border-gray-700 text-gray-300'}`}
-          title="Theater mode (T)"
-        >
-          <Film className="w-3.5 h-3.5" /> Theater
-        </button>
-
-        <button
-          onClick={() => shareVideo('copy')}
-          className="bg-[#181818] hover:bg-[#272727] border border-gray-700 rounded-lg px-2 py-1 text-xs text-gray-300 flex items-center gap-1"
-          title="Copy link"
-        >
-          <Search className="w-3.5 h-3.5" /> Copy link
-        </button>
-
-        <button
-          onClick={() => shareVideo('whatsapp')}
-          className="bg-green-900/50 hover:bg-green-900 border border-green-800 rounded-lg px-2 py-1 text-xs text-green-300"
-          title="Share on WhatsApp"
-        >
-          WhatsApp
-        </button>
-
-        <button
-          onClick={() => shareVideo('x')}
-          className="bg-[#181818] hover:bg-[#272727] border border-gray-700 rounded-lg px-2 py-1 text-xs text-gray-300"
-          title="Share on X"
-        >
-          X
-        </button>
-
-        <label className="ml-auto flex items-center gap-1 text-xs text-gray-400 cursor-pointer select-none">
-          <input
-            type="checkbox"
-            checked={autoNext}
-            onChange={(e) => setAutoNext(e.target.checked)}
-          />
-          Auto-play next
-        </label>
-      </div>
-
-      <div className="text-[10px] text-gray-600 mt-1 hidden sm:block">
-  <span className="bg-[#181818] border border-gray-800 rounded px-1.5 py-0.5 mr-1">Space</span> play
-  <span className="bg-[#181818] border border-gray-800 rounded px-1.5 py-0.5 mx-1 ml-3">F</span> fullscreen
-  <span className="bg-[#181818] border border-gray-800 rounded px-1.5 py-0.5 mx-1 ml-3">M</span> mute
-  <span className="bg-[#181818] border border-gray-800 rounded px-1.5 py-0.5 mx-1 ml-3">T</span> theater
+      <div className="rounded-2xl overflow-hidden bg-black relative shadow-2xl ring-1 ring-gray-800/80">
+  <video
+    data-watch-player="1"
+    src={selectedVideo.videoUrl}
+    controls
+    className="w-full h-full max-h-[70vh] object-contain bg-black"
+    onLoadedMetadata={(e) => {
+      if (selectedVideo.progressSec && selectedVideo.progressSec > 2) {
+        try { e.target.currentTime = selectedVideo.progressSec; } catch {}
+      }
+      try { e.target.playbackRate = playbackRate; } catch {}
+    }}
+    onTimeUpdate={(e) => {
+      const t = e.target.currentTime;
+      const d = e.target.duration || 0;
+      if (Math.floor(t) % 5 === 0 && t > 0) saveProgress(selectedVideo.id, t, d);
+    }}
+    onPause={(e) => saveProgress(selectedVideo.id, e.target.currentTime, e.target.duration || 0)}
+    onRateChange={(e) => setPlaybackRate(e.target.playbackRate)}
+    onEnded={(e) => {
+      saveProgress(selectedVideo.id, e.target.duration || 0, e.target.duration || 0);
+      setContinueWatching(prev => prev.filter(x => x.id !== selectedVideo.id));
+      handleAutoNext();
+    }}
+  />
 </div>
 
-      {/* Title + like */}
-      <div className="flex items-start justify-between gap-3">
-        <h1 className="text-lg sm:text-xl font-bold text-white break-words">{selectedVideo.title}</h1>
-       <button
-  onClick={toggleLike}
-  className={`flex items-center gap-1 px-3 py-1.5 rounded-full text-sm transition shrink-0 ${selectedVideo.likedByMe ? 'bg-red-600 text-white' : 'bg-[#272727] text-gray-200 hover:bg-gray-700'} ${likePulse ? 'like-pop' : ''}`}
->
-  <ThumbsUp className={`w-4 h-4 ${likePulse ? 'like-heart' : ''}`} /> {selectedVideo._count?.likes || 0}
-</button>
-      </div>
-
-      <button
-  onClick={toggleWatchLater}
-  className={`flex items-center gap-1 px-3 py-1.5 rounded-full text-sm transition shrink-0 ${selectedVideo.inWatchLater ? 'bg-amber-600 text-white' : 'bg-[#272727] text-gray-200 hover:bg-gray-700'}`}
-  title="Watch Later"
->
-  <Clock className="w-4 h-4" /> {selectedVideo.inWatchLater ? 'Saved' : 'Watch Later'}
-</button>
-
-<button
-  onClick={() => { if (!requireAuth('save to playlist')) return; fetchMyPlaylists(); setShowPlaylistPicker(true); }}
-  className="flex items-center gap-1 px-3 py-1.5 rounded-full text-sm bg-[#272727] hover:bg-gray-700 text-gray-200 transition shrink-0"
-  title="Add to playlist"
->
-  <Plus className="w-4 h-4" /> Playlist
-</button>
-
-{selectedVideo.user && user?.id !== selectedVideo.user.id && (
-  <div className="flex items-center gap-3 flex-wrap">
-    <div className="flex items-center gap-2">
-      <Avatar name={selectedVideo.user.name} url={selectedVideo.user.avatarUrl} size={28} />
-      <span className="text-sm font-semibold text-gray-200">@{selectedVideo.user.name}</span>
-    </div>
-    {(() => {
-      const st = followStatus[selectedVideo.user.name] || {};
-      return (
-        <button
-          onClick={() => toggleFollow(selectedVideo.user.name)}
-          className={`text-xs px-3 py-1.5 rounded-full font-semibold transition ${st.isFollowing ? 'bg-[#272727] text-gray-200 hover:bg-gray-700' : 'bg-red-600 text-white hover:bg-red-700'}`}
-        >
-          {st.isFollowing ? 'Following ✓' : 'Follow'}
-        </button>
-      );
-    })()}
-    <button
-      onClick={() => startDmWith(selectedVideo.user.name)}
-      className="text-xs px-3 py-1.5 rounded-full bg-[#272727] hover:bg-gray-700 text-gray-200 transition flex items-center gap-1"
+      {/* Control bar */}
+<div className="flex flex-wrap items-center gap-2 mt-2">
+  {/* Left group: playback + layout */}
+  <div className="flex items-center gap-1.5 bg-[#181818] border border-gray-800 rounded-full p-1">
+    <select
+      value={playbackRate}
+      onChange={(e) => {
+        const r = Number(e.target.value);
+        setPlaybackRate(r);
+        const v = document.querySelector('video[data-watch-player="1"]');
+        if (v) v.playbackRate = r;
+      }}
+      className="bg-transparent text-xs text-gray-300 px-2 py-1 rounded-full focus:outline-none"
+      title="Playback speed"
     >
-      <MessageSquare className="w-3 h-3" /> Message
+      {[0.5, 0.75, 1, 1.25, 1.5, 1.75, 2].map(r => (
+        <option key={r} value={r}>{r}x</option>
+      ))}
+    </select>
+
+    <button
+      onClick={async () => {
+        const v = document.querySelector('video[data-watch-player="1"]');
+        if (!v) return;
+        try {
+          if (document.pictureInPictureElement) await document.exitPictureInPicture();
+          else await v.requestPictureInPicture();
+        } catch {}
+      }}
+      className="text-xs text-gray-300 hover:text-white px-2 py-1 rounded-full hover:bg-[#272727] transition flex items-center gap-1"
+      title="Picture in Picture"
+    >
+      <PlaySquare className="w-3.5 h-3.5" /> PiP
     </button>
-    {followStatus[selectedVideo.user.name]?.followersCount > 0 && (
-      <span className="text-xs text-gray-500">{formatViews(followStatus[selectedVideo.user.name].followersCount)} followers</span>
+
+    <button
+      onClick={() => setTheater(t => !t)}
+      className={`text-xs px-2 py-1 rounded-full transition flex items-center gap-1 ${
+        theater ? 'bg-red-600 text-white' : 'text-gray-300 hover:text-white hover:bg-[#272727]'
+      }`}
+      title="Theater mode (T)"
+    >
+      <Film className="w-3.5 h-3.5" /> Theater
+    </button>
+  </div>
+
+  {/* Right group: share */}
+  <div className="flex items-center gap-1.5 bg-[#181818] border border-gray-800 rounded-full p-1">
+    <button
+      onClick={() => shareVideo('copy')}
+      className="text-xs text-gray-300 hover:text-white px-2 py-1 rounded-full hover:bg-[#272727] transition flex items-center gap-1"
+      title="Copy link"
+    >
+      <Search className="w-3.5 h-3.5" /> Copy
+    </button>
+    <button
+      onClick={() => shareVideo('whatsapp')}
+      className="text-xs text-green-300 hover:text-green-200 px-2 py-1 rounded-full hover:bg-green-900/40 transition"
+      title="Share on WhatsApp"
+    >
+      WhatsApp
+    </button>
+    <button
+      onClick={() => shareVideo('x')}
+      className="text-xs text-gray-300 hover:text-white px-2 py-1 rounded-full hover:bg-[#272727] transition"
+      title="Share on X"
+    >
+      X
+    </button>
+  </div>
+
+  {/* Auto-play toggle */}
+  <label className="ml-auto flex items-center gap-2 text-xs text-gray-400 cursor-pointer select-none bg-[#181818] border border-gray-800 rounded-full px-3 py-1.5">
+    <input
+      type="checkbox"
+      checked={autoNext}
+      onChange={(e) => setAutoNext(e.target.checked)}
+      className="accent-red-600"
+    />
+    Auto-play next
+  </label>
+</div>
+
+      <div className="text-[11px] text-gray-600 mt-2 hidden sm:flex items-center gap-3">
+  <span><kbd className="bg-[#1a1a1a] border border-gray-800 rounded px-1.5 py-0.5 text-gray-400 font-mono">Space</kbd> play</span>
+  <span><kbd className="bg-[#1a1a1a] border border-gray-800 rounded px-1.5 py-0.5 text-gray-400 font-mono">F</kbd> fullscreen</span>
+  <span><kbd className="bg-[#1a1a1a] border border-gray-800 rounded px-1.5 py-0.5 text-gray-400 font-mono">M</kbd> mute</span>
+  <span><kbd className="bg-[#1a1a1a] border border-gray-800 rounded px-1.5 py-0.5 text-gray-400 font-mono">T</kbd> theater</span>
+</div>
+
+      {/* Title */}
+<h1 className="text-xl sm:text-2xl font-bold text-white leading-tight break-words">{selectedVideo.title}</h1>
+
+{/* Action row — Like · Watch Later · Playlist · Share · Message */}
+<div className="flex flex-wrap items-center gap-2">
+  <button
+    onClick={toggleLike}
+    className={`flex items-center gap-1.5 px-4 py-2 rounded-full text-sm font-semibold transition ${
+      selectedVideo.likedByMe
+        ? 'bg-red-600 text-white shadow-lg shadow-red-900/40'
+        : 'bg-[#181818] border border-gray-800 text-gray-200 hover:bg-[#272727] hover:border-gray-700'
+    } ${likePulse ? 'like-pop' : ''}`}
+  >
+    <ThumbsUp className={`w-4 h-4 ${likePulse ? 'like-heart' : ''}`} />
+    {selectedVideo._count?.likes || 0}
+  </button>
+
+  <button
+    onClick={toggleWatchLater}
+    className={`flex items-center gap-1.5 px-4 py-2 rounded-full text-sm font-semibold transition ${
+      selectedVideo.inWatchLater
+        ? 'bg-amber-600 text-white shadow-lg shadow-amber-900/40'
+        : 'bg-[#181818] border border-gray-800 text-gray-200 hover:bg-[#272727] hover:border-gray-700'
+    }`}
+    title="Watch Later"
+  >
+    <Clock className="w-4 h-4" /> {selectedVideo.inWatchLater ? 'Saved' : 'Watch Later'}
+  </button>
+
+  <button
+    onClick={() => { if (!requireAuth('save to playlist')) return; fetchMyPlaylists(); setShowPlaylistPicker(true); }}
+    className="flex items-center gap-1.5 px-4 py-2 rounded-full text-sm font-semibold bg-[#181818] border border-gray-800 text-gray-200 hover:bg-[#272727] hover:border-gray-700 transition"
+    title="Add to playlist"
+  >
+    <Plus className="w-4 h-4" /> Playlist
+  </button>
+</div>
+
+{/* Creator row — Avatar · Name · Follow · Message · Followers */}
+{selectedVideo.user && (
+  <div className="flex items-center gap-3 flex-wrap py-3 border-y border-gray-800/70">
+    <div className="flex items-center gap-2.5">
+      <Avatar name={selectedVideo.user.name} url={selectedVideo.user.avatarUrl} size={40} />
+      <div>
+        <p className="text-sm font-semibold text-white leading-none">@{selectedVideo.user.name}</p>
+        {followStatus[selectedVideo.user.name]?.followersCount > 0 && (
+          <p className="text-[11px] text-gray-500 mt-0.5">
+            {formatViews(followStatus[selectedVideo.user.name].followersCount)} followers
+          </p>
+        )}
+      </div>
+    </div>
+
+    {user?.id !== selectedVideo.user.id && (
+      <>
+        {(() => {
+          const st = followStatus[selectedVideo.user.name] || {};
+          return (
+            <button
+              onClick={() => toggleFollow(selectedVideo.user.name)}
+              className={`ml-auto text-xs px-4 py-2 rounded-full font-semibold transition ${
+                st.isFollowing
+                  ? 'bg-[#181818] border border-gray-800 text-gray-200 hover:bg-[#272727]'
+                  : 'bg-red-600 text-white hover:bg-red-700 shadow-lg shadow-red-900/40'
+              }`}
+            >
+              {st.isFollowing ? 'Following ✓' : 'Follow'}
+            </button>
+          );
+        })()}
+
+        <button
+          onClick={() => startDmWith(selectedVideo.user.name)}
+          className="text-xs px-4 py-2 rounded-full bg-[#181818] border border-gray-800 text-gray-200 hover:bg-[#272727] transition flex items-center gap-1.5"
+        >
+          <MessageSquare className="w-3.5 h-3.5" /> Message
+        </button>
+      </>
     )}
   </div>
 )}
 
       {/* Report + categories + views */}
-      <div className="flex items-center gap-3">
-        <button
-          onClick={async () => {
-            const reason = prompt('Why are you reporting this video?');
-            if (!reason) return;
-            beginBar();
-            try {
-              const res = await fetch(`${API}/reports`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json', ...authHeaders() },
-                body: JSON.stringify({ targetType: 'VIDEO', targetId: selectedVideo.id, reason })
-              });
-              const json = await res.json();
-              if (!res.ok) throw new Error(json.error);
-              setInfo('Report submitted. Thank you!');
-            } catch (e) { setError('Report failed: ' + e.message); }
-            finally { endBar(); }
-          }}
-          className="text-xs text-gray-400 hover:text-amber-400 flex items-center gap-1"
-        >
-          <Flag className="w-3 h-3" /> Report video
-        </button>
-      </div>
+      {/* Views + categories + report */}
+<div className="flex flex-wrap items-center gap-3 text-xs text-gray-400">
+  <span className="flex items-center gap-1.5">
+    <span className="font-semibold text-white">{formatViews(selectedVideo.views)}</span> views
+  </span>
 
+  {selectedVideo.categories?.map(({ category }) => (
+    <button
+      key={category.id}
+      onClick={() => { selectCategory(category.slug); goTo('home'); }}
+      className="text-xs px-2.5 py-1 rounded-full bg-[#181818] border border-gray-800 hover:bg-[#272727] hover:border-gray-700 text-gray-300 transition flex items-center gap-1"
+    >
+      <Tag className="w-3 h-3" /> {category.name}
+    </button>
+  ))}
+
+  <button
+    onClick={async () => {
+      const reason = prompt('Why are you reporting this video?');
+      if (!reason) return;
+      beginBar();
+      try {
+        const res = await fetch(`${API}/reports`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...authHeaders() },
+          body: JSON.stringify({ targetType: 'VIDEO', targetId: selectedVideo.id, reason })
+        });
+        const json = await res.json();
+        if (!res.ok) throw new Error(json.error);
+        setInfo('Report submitted. Thank you!');
+      } catch (e) { setError('Report failed: ' + e.message); }
+      finally { endBar(); }
+    }}
+    className="ml-auto text-xs text-gray-500 hover:text-amber-400 flex items-center gap-1 transition"
+  >
+    <Flag className="w-3 h-3" /> Report
+  </button>
+</div>
       {selectedVideo.categories?.length > 0 && (
         <div className="flex flex-wrap gap-2">
           {selectedVideo.categories.map(({ category }) => (
@@ -2759,32 +2807,44 @@ const sortedComments = (list) => {
 
       {/* Comments */}
       <div className="bg-[#181818] border border-gray-800 rounded-xl p-5">
-        <div className="flex items-center justify-between mb-4">
-          <h2 className="font-bold text-lg text-white">Comments ({selectedVideo._count?.comments ?? selectedVideo.comments.length})</h2>
-          <div className="flex items-center gap-2">
-            {commentBusy && <Loader2 className="w-4 h-4 text-red-500 animate-spin" />}
-            <select
-              value={commentSort}
-              onChange={(e) => setCommentSort(e.target.value)}
-              className="bg-[#121212] border border-gray-700 rounded px-2 py-1 text-xs text-gray-300"
-            >
-              <option value="newest">Newest</option>
-              <option value="top">Top</option>
-            </select>
-          </div>
-        </div>
+        <div className="flex items-center justify-between mb-5">
+  <div className="flex items-center gap-2">
+    <MessageSquare className="w-5 h-5 text-gray-400" />
+    <h2 className="font-bold text-lg text-white">
+      {selectedVideo._count?.comments ?? selectedVideo.comments.length}
+      <span className="text-gray-500 font-normal ml-1">comments</span>
+    </h2>
+  </div>
+  <div className="flex items-center gap-2">
+    {commentBusy && <Loader2 className="w-4 h-4 text-red-500 animate-spin" />}
+    <select
+      value={commentSort}
+      onChange={(e) => setCommentSort(e.target.value)}
+      className="bg-[#181818] border border-gray-800 rounded-full px-3 py-1.5 text-xs text-gray-300 hover:border-gray-700"
+    >
+      <option value="newest">Newest</option>
+      <option value="top">Top</option>
+    </select>
+  </div>
+</div>
 
-        <form onSubmit={(e) => postComment(e, null)} className="flex gap-3 mb-6">
-          <input
-            value={commentText}
-            onChange={(e) => setCommentText(e.target.value)}
-            placeholder={user ? 'Add a public comment...' : 'Sign in to comment...'}
-            className="flex-1 bg-transparent border-b border-gray-700 focus:border-red-500 outline-none px-2 py-1 text-gray-100"
-          />
-          <button type="submit" disabled={commentBusy} className="bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white px-4 py-1.5 rounded-full flex items-center gap-1 text-sm transition">
-            <Send className="w-4 h-4" /> Post
-          </button>
-        </form>
+       <form onSubmit={(e) => postComment(e, null)} className="flex gap-2 mb-6">
+  <div className="flex-1 relative">
+    <input
+      value={commentText}
+      onChange={(e) => setCommentText(e.target.value)}
+      placeholder={user ? 'Add a public comment...' : 'Sign in to comment...'}
+      className="w-full bg-[#121212] border border-gray-800 rounded-full px-4 py-2.5 text-sm text-gray-100 focus:outline-none focus:border-red-600 focus:ring-2 focus:ring-red-600/20 transition"
+    />
+  </div>
+  <button
+    type="submit"
+    disabled={commentBusy}
+    className="bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white px-5 py-2.5 rounded-full flex items-center gap-1.5 text-sm font-semibold transition shadow-lg shadow-red-900/30"
+  >
+    <Send className="w-4 h-4" /> Post
+  </button>
+</form>
 
         <div className="space-y-5 max-h-[420px] overflow-y-auto pr-2 custom-scroll category-scroll">
           {sortedComments(selectedVideo.comments).map((c) => (
@@ -2817,21 +2877,25 @@ const sortedComments = (list) => {
       {/* Up Next */}
       <div>
         <h3 className="font-bold text-white mb-2">Up Next on Soldout</h3>
-        <div className="space-y-2 max-h-[260px] overflow-y-auto pr-2 custom-scroll category-scroll">
-          {(related.length ? related : videos.filter(v => v.id !== selectedVideo.id))
-            .slice(0, relatedLimit)
-            .map((v) => (
-              <div key={v.id} className="flex gap-2 items-center">
-                <div className="w-28 shrink-0">
-                  <VideoCard video={v} onOpen={fetchSingleVideo} compact />
-                </div>
-                <div className="min-w-0 flex-1 cursor-pointer" onClick={() => fetchSingleVideo(v.id)}>
-                  <p className="text-xs font-semibold line-clamp-2 text-gray-100">{v.title}</p>
-                  <p className="text-[11px] text-gray-400">{formatViews(v.views)} views</p>
-                </div>
-              </div>
-            ))}
+       <div className="space-y-2 max-h-[300px] overflow-y-auto pr-2 custom-scroll category-scroll">
+  {(related.length ? related : videos.filter(v => v.id !== selectedVideo.id))
+    .slice(0, relatedLimit)
+    .map((v) => (
+      <div
+        key={v.id}
+        onClick={() => fetchSingleVideo(v.id)}
+        className="flex gap-3 items-start p-1.5 rounded-xl hover:bg-[#272727] cursor-pointer transition group"
+      >
+        <div className="w-32 shrink-0">
+          <VideoCard video={v} onOpen={fetchSingleVideo} compact />
         </div>
+        <div className="min-w-0 flex-1">
+          <p className="text-xs font-semibold line-clamp-2 text-gray-100 leading-snug">{v.title}</p>
+          <p className="text-[11px] text-gray-500 mt-1">{formatViews(v.views)} views</p>
+        </div>
+      </div>
+    ))}
+</div>
 
         {(related.length || videos.length) > relatedLimit && (
           <button
@@ -4247,6 +4311,7 @@ img, video { max-width: 100%; height: auto; }
   background: #dc2626;
   border-radius: 0 3px 3px 0;
 }
+  kbd { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
       `}</style>
     </div>
   );
@@ -4413,7 +4478,7 @@ function VideoInfoTabs({ selectedVideo, user, triviaAnswer, voteTrivia, newTrivi
   return (
     <div className="bg-[#181818] border border-gray-800 rounded-xl overflow-hidden">
       {/* Tabs header */}
-      <div className="flex border-b border-gray-800">
+      <div className="flex border-b border-gray-800 bg-[#141414]">
         {[
           { id: 'synopsis', label: 'Synopsis', icon: <Film className="w-4 h-4" /> },
          { id: 'soundtracks', label: `Audio${selectedVideo.soundtracks?.length ? ` (${selectedVideo.soundtracks.length})` : ''}`, icon: <Music className="w-4 h-4" /> },
@@ -4422,9 +4487,11 @@ function VideoInfoTabs({ selectedVideo, user, triviaAnswer, voteTrivia, newTrivi
           <button
             key={t.id}
             onClick={() => setTab(t.id)}
-            className={`flex-1 flex items-center justify-center gap-1.5 px-2 py-2.5 text-xs font-semibold transition ${
-              tab === t.id ? 'bg-[#272727] text-white border-b-2 border-red-500' : 'text-gray-400 hover:text-gray-200 hover:bg-[#202020]'
-            }`}
+            className={`flex-1 flex items-center justify-center gap-1.5 px-2 py-3 text-xs font-semibold transition ${
+  tab === t.id
+    ? 'bg-[#272727] text-white border-b-2 border-red-500'
+    : 'text-gray-400 hover:text-gray-200 hover:bg-[#202020]'
+}`}
           >
             {t.icon} {t.label}
           </button>
