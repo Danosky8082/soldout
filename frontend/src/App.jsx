@@ -11,6 +11,8 @@ import {
 
 const API = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
 
+const LIVE_ENABLED = import.meta.env.VITE_LIVE_ENABLED === 'true';
+
 function getToken() { return localStorage.getItem('soldout_token'); }
 function authHeaders() {
   const t = getToken();
@@ -2128,7 +2130,9 @@ const sortedComments = (list) => {
 )}
   <SidebarBtn icon={<BarChart3 />} label="Analytics" active={page === 'analytics'} onClick={() => { goTo('analytics'); fetchCreatorAnalytics(); }} />
   <SidebarBtn icon={<MessageSquare />} label="Messages" active={page === 'messages'} onClick={() => { goTo('messages'); fetchDmList(); }} />
+  {LIVE_ENABLED && (
   <SidebarBtn icon={<PlaySquare />} label="Live" active={page === 'live'} onClick={() => { goTo('live'); fetchLiveStreams(); }} />
+)}
             
     </div>
   </div>
@@ -2174,7 +2178,9 @@ const sortedComments = (list) => {
           )}
     <SidebarBtn icon={<BarChart3 />} label="Analytics" active={page === 'analytics'} onClick={() => { goTo('analytics'); fetchCreatorAnalytics(); }} />
     <SidebarBtn icon={<MessageSquare />} label="Messages" active={page === 'messages'} onClick={() => { goTo('messages'); fetchDmList(); }} />
-    <SidebarBtn icon={<PlaySquare />} label="Live" active={page === 'live'} onClick={() => { goTo('live'); fetchLiveStreams(); }} />
+    {LIVE_ENABLED && (
+  <SidebarBtn icon={<PlaySquare />} label="Live" active={page === 'live'} onClick={() => { goTo('live'); fetchLiveStreams(); }} />
+)}
 </aside>
 
 {page === 'watch-later' && (

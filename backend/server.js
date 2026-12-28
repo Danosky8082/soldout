@@ -2334,15 +2334,32 @@ app.post('/api/dm/:id/read', authRequired, async (req, res) => {
   }
 });
 
-const Mux = require('@mux/mux-node');
-const mux = new Mux({
-  tokenId: process.env.MUX_TOKEN_ID,
-  tokenSecret: process.env.MUX_TOKEN_SECRET
-});
+let mux = null;
+if (process.env.LIVE_ENABLED === 'true') {
+  const Mux = require('@mux/mux-node');
+  mux = new Mux({
+    tokenId: process.env.MUX_TOKEN_ID,
+    tokenSecret: process.env.MUX_TOKEN_SECRET
+  });
+  console.log('✅ Mux live streaming enabled');
+} else {
+  console.log('⏸ Live streaming parked (LIVE_ENABLED != true)');
+}
+
+// Middleware: reject live-stream routes when disabled
+function liveRequired(req, res, next) {
+  if (!LIVE_ENABLED) {
+    return res.status(503).json({
+      error: 'Live streaming is currently disabled. Enable LIVE_ENABLED=true to activate.',
+      code: 'LIVE_DISABLED'
+    });
+  }
+  next();
+}
 
 // ---------- LIVE STREAMING ----------
 // Start a live stream — creates Mux stream, returns RTMP url + key
-app.post('/api/live/start', authRequired, async (req, res) => {
+app.post('/api/live/start', authRequired, liveRequired, async (req, res) => {
   try {
     const { title } = req.body;
     if (!title) return res.status(400).json({ error: 'Title required' });
@@ -2379,7 +2396,7 @@ app.post('/api/live/start', authRequired, async (req, res) => {
 });
 
 // Mark stream as LIVE (called by creator after starting OBS)
-app.post('/api/live/:id/on', authRequired, async (req, res) => {
+app.post('/api/live/:id/on', authRequired, liveRequired, async (req, res) => {
   try {
     const live = await prisma.liveStream.findUnique({ where: { id: req.params.id } });
     if (!live || live.userId !== req.user.id) return res.status(403).json({ error: 'Not allowed' });
@@ -2398,7 +2415,7 @@ app.post('/api/live/:id/on', authRequired, async (req, res) => {
   }
 });
 
-app.post('/api/live/:id/off', authRequired, async (req, res) => {
+app.post('/api/live/:id/off', authRequired, liveRequired, async (req, res) => {
   try {
     const live = await prisma.liveStream.findUnique({ where: { id: req.params.id } });
     if (!live || live.userId !== req.user.id) return res.status(403).json({ error: 'Not allowed' });
