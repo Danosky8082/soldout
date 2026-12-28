@@ -317,12 +317,7 @@ function ShortsFeed({ shorts, onOpen, onLike, user, requireAuth, onRefresh }) {
     return () => obs.disconnect();
   }, [shorts]);
 
-  useEffect(() => {
-  if (activeConv) {
-    const el = document.getElementById('dm-messages');
-    if (el) el.scrollTop = el.scrollHeight;
-  }
-}, [activeConv]);
+  
 
   // Auto-play the active short, pause others
   useEffect(() => {
@@ -1336,6 +1331,13 @@ useEffect(() => {
     window.addEventListener('scroll', onScroll, { passive: true });
     return () => window.removeEventListener('scroll', onScroll);
   }, []);
+
+  useEffect(() => {
+  if (activeConv) {
+    const el = document.getElementById('dm-messages');
+    if (el) el.scrollTop = el.scrollHeight;
+  }
+}, [activeConv]);
 
   const saveProgress = async (videoId, progressSec, durationSec = 0) => {
   if (!user) return null;
