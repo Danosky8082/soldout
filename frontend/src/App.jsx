@@ -608,6 +608,35 @@ function highlightText(text, query) {
 }
 
 export default function App() {
+
+  const EMOJI_LIST = [
+  '😀','😂','🤣','😊','😍','🥰','😎','🤩','😢','😭','😡','🤔',
+  '👍','👎','👏','🙌','🔥','❤️','💯','🎉','✨','💪','🙏','👀',
+  '😅','🤗','😴','🤯','🥳','😇','🤝','👌','💔','😱','😤','🤢'
+];
+
+function EmojiPicker({ onPick, onClose }) {
+  return (
+    <div
+      className="absolute bottom-full mb-2 right-0 bg-[#181818] border border-gray-700 rounded-xl shadow-2xl p-2 z-30 w-[280px]"
+      onClick={(e) => e.stopPropagation()}
+    >
+      <div className="grid grid-cols-6 gap-1">
+        {EMOJI_LIST.map(emoji => (
+          <button
+            key={emoji}
+            type="button"
+            onClick={() => { onPick(emoji); onClose(); }}
+            className="text-lg hover:bg-[#272727] rounded p-1.5 transition"
+          >
+            {emoji}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+  
   const [page, setPage] = useState('home');
   const [videos, setVideos] = useState([]);
   const [selectedVideo, setSelectedVideo] = useState(null);
@@ -724,6 +753,18 @@ const [creatorAnalyticsLoading, setCreatorAnalyticsLoading] = useState(false);
 const [dmList, setDmList] = useState([]);
 const [activeConv, setActiveConv] = useState(null);
 const [dmText, setDmText] = useState('');
+
+const [posts, setPosts] = useState([]);
+const [postsLoading, setPostsLoading] = useState(false);
+const [postText, setPostText] = useState('');
+const [postFiles, setPostFiles] = useState([]);
+const [postBusy, setPostBusy] = useState(false);
+const [activePostComments, setActivePostComments] = useState(null); // postId
+const [postComments, setPostComments] = useState([]);
+const [postCommentText, setPostCommentText] = useState('');
+const [postReplyTo, setPostReplyTo] = useState(null);
+const [postReplyText, setPostReplyText] = useState('');
+const [reactionPickerPost, setReactionPickerPost] = useState(null);
 
 const [liveStreams, setLiveStreams] = useState([]);
 const [liveForm, setLiveForm] = useState({ title: '' });
@@ -1664,6 +1705,79 @@ const fetchMyPlaylists = async () => {
   } catch {}
 };
 
+  const fetchPosts = async () => {
+  setPostsLoading(true);
+  try {
+    const res = await apiFetch('/posts', { headers: authHeaders() });
+    setPosts(await res.json());
+  } catch {}
+  finally { setPostsLoading(false); }
+};
+
+const createPost = async (e) => {
+  e.preventDefault();
+  if (!requireAuth('post')) return;
+  if (!postText.trim() && postFiles.length === 0) return setError('Write something or attach a file');
+  setPostBusy(true);
+  try {
+    const fd = new FormData();
+    fd.append('text', postText);
+    postFiles.forEach(f => fd.append('files', f));
+    const res = await apiFetch('/posts', {
+      method: 'POST', headers: authHeaders(), body: fd
+    });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.error);
+    setPostText(''); setPostFiles([]);
+    await fetchPosts();
+  } catch (e) { setError(e.message); }
+  finally { setPostBusy(false); }
+};
+
+const reactToPost = async (postId, emoji) => {
+  if (!requireAuth('react')) return;
+  try {
+    const res = await apiFetch(`/posts/${postId}/react`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...authHeaders() },
+      body: JSON.stringify({ emoji })
+    });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.error);
+    // Refresh that post
+    await fetchPosts();
+    setReactionPickerPost(null);
+  } catch (e) { setError(e.message); }
+};
+
+const fetchPostComments = async (postId) => {
+  try {
+    const res = await apiFetch(`/posts/${postId}/comments`, { headers: authHeaders() });
+    const flat = await res.json();
+    setPostComments(flat);
+    setActivePostComments(postId);
+  } catch {}
+};
+
+const addPostComment = async (e, parentId = null) => {
+  e.preventDefault();
+  if (!requireAuth('comment')) return;
+  const text = parentId ? postReplyText : postCommentText;
+  if (!text.trim()) return;
+  try {
+    const res = await apiFetch(`/posts/${activePostComments}/comments`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...authHeaders() },
+      body: JSON.stringify({ text, parentId })
+    });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.error);
+    if (parentId) { setPostReplyText(''); setPostReplyTo(null); }
+    else setPostCommentText('');
+    fetchPostComments(activePostComments);
+  } catch (e) { setError(e.message); }
+};
+
 const toggleWatchLater = async () => {
   if (!requireAuth('save to Watch Later')) return;
   beginBar();
@@ -2211,8 +2325,10 @@ const sortedComments = (list) => {
   <p className="text-[10px] uppercase text-gray-500 font-bold tracking-wider">Library</p>
 </div>
 <SidebarBtn icon={<Clock />} label="Watch Later" active={page === 'watch-later'} onClick={() => { goTo('watch-later'); fetchMyPlaylists(); setMobileNavOpen(false); }} />
-<SidebarBtn icon={<PlaySquare />} label="Playlists" active={page === 'playlists'} onClick={() => { goTo('playlists'); fetchMyPlaylists(); setMobileNavOpen(false); }} />
+            <SidebarBtn icon={<PlaySquare />} label="Playlists" active={page === 'playlists'} onClick={() => { goTo('playlists'); fetchMyPlaylists(); setMobileNavOpen(false); }} />
+            <SidebarBtn icon={<MessageSquare />} label="Socials" active={page === 'socials'} onClick={() => { goTo('socials'); fetchPosts(); }} />
 <SidebarBtn icon={<BarChart3 />} label="Analytics" active={page === 'analytics'} onClick={() => { goTo('analytics'); fetchCreatorAnalytics(); setMobileNavOpen(false); }} />
+<SidebarBtn icon={<MessageSquare />} label="Socials" active={page === 'socials'} onClick={() => { goTo('socials'); fetchPosts(); }} />
 <SidebarBtn icon={<TrendingUp />} label="Earnings" active={page === 'earnings'} onClick={() => { goTo('earnings'); fetchEarnings(); fetchCoins(); setMobileNavOpen(false); }} />
 <SidebarBtn icon={<MessageSquare />} label="Messages" active={page === 'messages'} onClick={() => { goTo('messages'); fetchDmList(); setMobileNavOpen(false); }} />
 
@@ -2933,6 +3049,14 @@ const sortedComments = (list) => {
       className="w-full bg-[#121212] border border-gray-800 rounded-full px-4 py-2.5 text-sm text-gray-100 focus:outline-none focus:border-red-600 focus:ring-2 focus:ring-red-600/20 transition"
     />
   </div>
+  <ReplyForm
+  onSubmit={(e) => postComment(e, null)}
+  value={commentText}
+  onChange={setCommentText}
+  placeholder={user ? 'Add a public comment...' : 'Sign in to comment...'}
+  busy={commentBusy}
+  noMargin={true}
+/>
   <button
     type="submit"
     disabled={commentBusy}
@@ -4229,6 +4353,134 @@ const sortedComments = (list) => {
   />
 )}
 
+{page === 'socials' && (
+  <div className="animate-fadein max-w-2xl mx-auto space-y-4">
+    <div className="flex items-center gap-3 mb-2">
+      <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-red-600 to-amber-500 flex items-center justify-center shadow-lg shadow-red-900/40">
+        <MessageSquare className="w-4 h-4 text-white" />
+      </div>
+      <h1 className="text-2xl font-bold text-white">Socials</h1>
+    </div>
+
+    {/* Create post card */}
+    {user ? (
+      <form onSubmit={createPost} className="bg-[#181818] border border-gray-800 rounded-2xl p-4 space-y-3">
+        <div className="flex gap-3">
+          <Avatar name={user.name} url={user.avatarUrl} size={40} />
+          <textarea
+            value={postText}
+            onChange={(e) => setPostText(e.target.value)}
+            placeholder="What's on your mind?"
+            rows={3}
+            className="flex-1 bg-transparent border border-gray-800 rounded-xl px-3 py-2 text-sm text-gray-100 focus:outline-none focus:border-red-600"
+          />
+        </div>
+
+        {/* File preview */}
+        {postFiles.length > 0 && (
+          <div className="flex flex-wrap gap-2 pl-12">
+            {postFiles.map((f, i) => (
+              <div key={i} className="relative bg-[#121212] border border-gray-800 rounded-lg px-3 py-1.5 text-xs text-gray-300 flex items-center gap-2">
+                {f.type.startsWith('image/') && '🖼️'}
+                {f.type.startsWith('video/') && '🎬'}
+                {f.type.startsWith('audio/') && '🎵'}
+                {!f.type.startsWith('image/') && !f.type.startsWith('video/') && !f.type.startsWith('audio/') && '📎'}
+                <span className="max-w-[140px] truncate">{f.name}</span>
+                <button type="button" onClick={() => setPostFiles(prev => prev.filter((_, idx) => idx !== i))} className="text-red-400">✕</button>
+              </div>
+            ))}
+          </div>
+        )}
+
+        <div className="flex justify-between items-center">
+          <label className="cursor-pointer text-xs text-gray-400 hover:text-white flex items-center gap-1 bg-[#121212] border border-gray-800 rounded-full px-3 py-1.5">
+            📎 Attach files
+            <input
+              type="file"
+              multiple
+              accept="image/*,video/*,audio/*,.pdf,.doc,.docx,.txt"
+              onChange={(e) => setPostFiles(Array.from(e.target.files || []))}
+              className="hidden"
+            />
+          </label>
+          <button type="submit" disabled={postBusy} className="bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white px-5 py-2 rounded-full text-sm font-semibold">
+            {postBusy ? 'Posting...' : 'Post'}
+          </button>
+        </div>
+      </form>
+    ) : (
+      <div className="bg-[#181818] border border-gray-800 rounded-2xl p-4 text-center text-sm text-gray-400">
+        <button onClick={() => goTo('auth')} className="text-red-400 underline">Sign in</button> to post
+      </div>
+    )}
+
+    {/* Feed */}
+    {postsLoading && posts.length === 0 && (
+      <div className="flex justify-center py-10"><Loader2 className="w-6 h-6 text-red-500 animate-spin" /></div>
+    )}
+
+    {posts.map(post => (
+      <PostCard
+        key={post.id}
+        post={post}
+        user={user}
+        onReact={(emoji) => reactToPost(post.id, emoji)}
+        onOpenComments={() => fetchPostComments(post.id)}
+        reactionPickerOpen={reactionPickerPost === post.id}
+        setReactionPickerOpen={(v) => setReactionPickerPost(v ? post.id : null)}
+        onDelete={async () => {
+          if (!confirm('Delete this post?')) return;
+          await apiFetch(`/posts/${post.id}`, { method: 'DELETE', headers: authHeaders() });
+          fetchPosts();
+        }}
+      />
+    ))}
+
+    {/* Post comments modal */}
+    {activePostComments && (
+      <div className="fixed inset-0 z-[95] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4" onClick={() => setActivePostComments(null)}>
+        <div className="bg-[#181818] border border-gray-800 rounded-2xl max-w-lg w-full max-h-[80vh] flex flex-col" onClick={(e) => e.stopPropagation()}>
+          <div className="flex justify-between items-center p-4 border-b border-gray-800">
+            <h3 className="font-bold text-white">Comments</h3>
+            <button onClick={() => setActivePostComments(null)} className="text-gray-400 hover:text-white text-xl">✕</button>
+          </div>
+          <div className="flex-1 overflow-y-auto p-4 space-y-4 custom-scroll">
+            {postComments.filter(c => !c.parentId).map(c => (
+              <PostCommentThread
+                key={c.id}
+                comment={c}
+                allComments={postComments}
+                depth={0}
+                replyTo={postReplyTo}
+                setReplyTo={setPostReplyTo}
+                replyText={postReplyText}
+                setReplyText={setPostReplyText}
+                onSubmitReply={(e, pid) => addPostComment(e, pid)}
+                onDelete={async (id) => {
+                  if (!confirm('Delete comment?')) return;
+                  await apiFetch(`/posts/comments/${id}`, { method: 'DELETE', headers: authHeaders() });
+                  fetchPostComments(activePostComments);
+                }}
+                user={user}
+              />
+            ))}
+            {postComments.length === 0 && <p className="text-gray-400 text-sm">No comments yet.</p>}
+          </div>
+          <form onSubmit={(e) => addPostComment(e, null)} className="p-3 border-t border-gray-800 flex gap-2">
+            <input
+              value={postCommentText}
+              onChange={(e) => setPostCommentText(e.target.value)}
+              placeholder="Add comment..."
+              className="flex-1 bg-[#121212] border border-gray-800 rounded-full px-4 py-2 text-sm text-gray-100 focus:outline-none focus:border-red-600"
+            />
+            <button type="submit" className="bg-red-600 hover:bg-red-700 text-white px-4 rounded-full text-sm font-semibold">Post</button>
+          </form>
+        </div>
+      </div>
+    )}
+  </div>
+)}
+
       {/* Mobile bottom nav */}
 <div className="fixed bottom-0 left-0 right-0 z-40 bg-[#181818] border-t border-gray-800 md:hidden">
   <div className="grid grid-cols-5 text-[10px]">
@@ -4674,14 +4926,14 @@ function CommentThread({
       </div>
 
       {replyTo === c.id && (
-        <form onSubmit={(e) => onSubmitReply(e, c.id)} className="ml-6 sm:ml-11 flex gap-2">
-          <input value={replyText} onChange={(e) => setReplyText(e.target.value)}
-            placeholder={`Reply to ${c.user?.name || c.author}...`}
-            className="flex-1 bg-transparent border-b border-gray-700 text-sm px-2 py-1 outline-none text-gray-100" />
-          <button disabled={busy} className="text-xs bg-white text-black px-3 py-1 rounded-full disabled:opacity-50">Send</button>
-        </form>
-      )}
-
+  <ReplyForm
+    onSubmit={(e) => onSubmitReply(e, c.id)}
+    value={replyText}
+    onChange={setReplyText}
+    placeholder={`Reply to ${c.user?.name || c.author}...`}
+    busy={busy}
+  />
+)}
       {!collapsed && c.replies?.length > 0 && (
         <div className="border-l-2 border-gray-800 pl-3 space-y-3">
           {c.replies.map((r) => (
@@ -5430,6 +5682,197 @@ function EditVideoModal({ editingVideo, setEditingVideo, categories, onSave }) {
       categoryIds: has ? form.categoryIds.filter(x => x !== id) : [...form.categoryIds, id]
     });
   };
+
+  function ReplyForm({ onSubmit, value, onChange, placeholder, busy }) {
+  const [emojiOpen, setEmojiOpen] = useState(false);
+  return (
+    <form onSubmit={onSubmit} className="ml-6 sm:ml-11 flex gap-2 relative">
+      <input
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={placeholder}
+        className="flex-1 bg-transparent border-b border-gray-700 text-sm px-2 py-1 outline-none text-gray-100"
+      />
+      <div className="relative">
+        <button
+          type="button"
+          onClick={() => setEmojiOpen(o => !o)}
+          className="text-lg hover:scale-110 transition"
+          title="Add emoji"
+        >
+          😊
+        </button>
+        {emojiOpen && (
+          <EmojiPicker
+            onPick={(emoji) => onChange(value + emoji)}
+            onClose={() => setEmojiOpen(false)}
+          />
+        )}
+      </div>
+      <button disabled={busy} className="text-xs bg-white text-black px-3 py-1 rounded-full disabled:opacity-50">Send</button>
+    </form>
+  );
+}
+
+  function ReplyForm({ onSubmit, value, onChange, placeholder, busy, noMargin = false }) {
+  const [emojiOpen, setEmojiOpen] = useState(false);
+  return (
+    <form onSubmit={onSubmit} className={`${noMargin ? '' : 'ml-6 sm:ml-11'} flex gap-2 relative mb-6`}>
+      <input ... />
+      <div className="relative">
+        <button type="button" onClick={() => setEmojiOpen(o => !o)} className="text-lg hover:scale-110 transition" title="Add emoji">😊</button>
+        {emojiOpen && <EmojiPicker onPick={(emoji) => onChange(value + emoji)} onClose={() => setEmojiOpen(false)} />}
+      </div>
+      <button type="submit" disabled={busy} className="bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white px-4 py-1.5 rounded-full flex items-center gap-1 text-sm">
+        <Send className="w-4 h-4" /> Post
+      </button>
+    </form>
+  );
+}
+
+  function PostCard({ post, user, onReact, onOpenComments, reactionPickerOpen, setReactionPickerOpen, onDelete }) {
+  const REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🔥'];
+  const countsByEmoji = {};
+  (post.reactionsList || []).forEach(r => countsByEmoji[r.emoji] = (countsByEmoji[r.emoji] || 0) + 1);
+
+  return (
+    <div className="bg-[#181818] border border-gray-800 rounded-2xl overflow-hidden">
+      {/* Header */}
+      <div className="p-4 flex items-center gap-3">
+        <Avatar name={post.user.name} url={post.user.avatarUrl} size={40} />
+        <div className="flex-1">
+          <p className="font-semibold text-white">{post.user.name}</p>
+          <p className="text-[11px] text-gray-500">{new Date(post.createdAt).toLocaleString()}</p>
+        </div>
+        {(user?.id === post.user.id || user?.role === 'ADMIN') && (
+          <button onClick={onDelete} className="text-gray-500 hover:text-red-400 text-sm">Delete</button>
+        )}
+      </div>
+
+      {/* Text */}
+      {post.text && (
+        <p className="px-4 pb-3 text-sm text-gray-200 whitespace-pre-wrap break-words">{post.text}</p>
+      )}
+
+      {/* Media */}
+      {post.media?.length > 0 && (
+        <div className="px-4 pb-3 space-y-2">
+          {post.media.map(m => (
+            <div key={m.id}>
+              {m.type === 'IMAGE' && (
+                <img src={m.url} alt={m.filename || ''} className="rounded-xl max-h-[400px] w-full object-cover" />
+              )}
+              {m.type === 'VIDEO' && (
+                <video src={m.url} controls className="rounded-xl w-full max-h-[400px] bg-black" />
+              )}
+              {m.type === 'AUDIO' && (
+                <div className="bg-[#121212] rounded-xl p-3">
+                  <p className="text-xs text-gray-400 mb-2">🎵 {m.filename || 'Audio'}</p>
+                  <audio controls src={m.url} className="w-full" />
+                </div>
+              )}
+              {m.type === 'DOCUMENT' && (
+                <a href={m.url} target="_blank" rel="noreferrer" className="flex items-center gap-2 bg-[#121212] border border-gray-800 rounded-xl p-3 hover:border-gray-700">
+                  <span className="text-xl">📎</span>
+                  <span className="text-sm text-gray-200 truncate">{m.filename || 'Document'}</span>
+                  <span className="ml-auto text-xs text-gray-500">Download</span>
+                </a>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Reaction bar */}
+      <div className="px-4 pb-3 flex items-center gap-2 flex-wrap">
+        {Object.entries(countsByEmoji).map(([emoji, count]) => (
+          <button
+            key={emoji}
+            onClick={() => onReact(emoji)}
+            className="text-xs px-2 py-1 rounded-full bg-[#121212] border border-gray-800 hover:border-gray-700 flex items-center gap-1"
+          >
+            {emoji} <span className="text-gray-400">{count}</span>
+          </button>
+        ))}
+
+        <div className="relative ml-auto">
+          <button
+            onClick={() => setReactionPickerOpen(!reactionPickerOpen)}
+            className="text-xs px-3 py-1 rounded-full bg-[#121212] border border-gray-800 hover:border-red-600 text-gray-300"
+          >
+            😊 React
+          </button>
+          {reactionPickerOpen && (
+            <div className="absolute bottom-full mb-2 right-0 bg-[#181818] border border-gray-700 rounded-xl shadow-xl p-2 z-20 flex gap-1">
+              {REACTIONS.map(e => (
+                <button key={e} onClick={() => onReact(e)} className="text-xl hover:scale-125 transition p-1">
+                  {e}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <button
+          onClick={onOpenComments}
+          className="text-xs px-3 py-1 rounded-full bg-[#121212] border border-gray-800 hover:border-gray-700 text-gray-300"
+        >
+          💬 {post._count?.comments || 0} Comments
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function PostCommentThread({ comment, allComments, depth, replyTo, setReplyTo, replyText, setReplyText, onSubmitReply, onDelete, user }) {
+  const replies = allComments.filter(c => c.parentId === comment.id);
+  const indent = Math.min(depth, 4) * 20;
+  return (
+    <div style={{ marginLeft: indent }} className="space-y-2">
+      <div className="flex gap-2">
+        <Avatar name={comment.user.name} url={comment.user.avatarUrl} size={28} />
+        <div className="flex-1">
+          <p className="text-xs font-semibold text-gray-200">{comment.user.name}</p>
+          <p className="text-sm text-gray-300 break-words">{comment.text}</p>
+          <div className="flex gap-3 mt-1">
+            <button onClick={() => setReplyTo(replyTo === comment.id ? null : comment.id)} className="text-xs text-gray-400 hover:text-red-400">Reply</button>
+            {(user?.id === comment.userId || user?.role === 'ADMIN') && (
+              <button onClick={() => onDelete(comment.id)} className="text-xs text-gray-400 hover:text-red-400">Delete</button>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {replyTo === comment.id && (
+        <form onSubmit={(e) => onSubmitReply(e, comment.id)} className="ml-10 flex gap-2">
+          <input
+            value={replyText}
+            onChange={(e) => setReplyText(e.target.value)}
+            placeholder="Reply..."
+            className="flex-1 bg-transparent border-b border-gray-700 text-sm px-2 py-1 outline-none text-gray-100"
+          />
+          <button className="text-xs bg-white text-black px-3 py-1 rounded-full">Send</button>
+        </form>
+      )}
+
+      {replies.map(r => (
+        <PostCommentThread
+          key={r.id}
+          comment={r}
+          allComments={allComments}
+          depth={depth + 1}
+          replyTo={replyTo}
+          setReplyTo={setReplyTo}
+          replyText={replyText}
+          setReplyText={setReplyText}
+          onSubmitReply={onSubmitReply}
+          onDelete={onDelete}
+          user={user}
+        />
+      ))}
+    </div>
+  );
+}
 
   const save = async (e) => {
     e.preventDefault();

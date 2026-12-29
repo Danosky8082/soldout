@@ -2616,6 +2616,202 @@ app.get('/api/me/views-by-day', authRequired, async (req, res) => {
   }
 });
 
+// ---------- SOCIALS (feed) ----------
+// Separate multer storage for social media (mixed types)
+const socialStorage = multer.diskStorage({
+  destination: (req, file, cb) => {
+    const dir = path.join(__dirname, 'uploads');
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir);
+    cb(null, 'uploads/');
+  },
+  filename: (req, file, cb) => {
+    const unique = Date.now() + '-' + Math.round(Math.random() * 1e9);
+    cb(null, 'social-' + unique + path.extname(file.originalname));
+  }
+});
+const socialUpload = multer({
+  storage: socialStorage,
+  limits: { fileSize: 50 * 1024 * 1024 } // 50MB max per file
+});
+
+// GET feed (approved, paginated by cursor)
+app.get('/api/posts', authOptional, async (req, res) => {
+  try {
+    const { cursor, limit = 20 } = req.query;
+    const posts = await prisma.post.findMany({
+      orderBy: { createdAt: 'desc' },
+      take: Math.min(Number(limit) || 20, 50),
+      ...(cursor ? { skip: 1, cursor: { id: cursor } } : {}),
+      include: {
+        user: { select: { id: true, name: true, avatarUrl: true } },
+        media: true,
+        _count: { select: { comments: true, reactions: true } },
+        reactions: req.user ? { where: { userId: req.user.id } } : false
+      }
+    });
+    const enriched = posts.map(p => ({
+      ...p,
+      myReactions: Array.isArray(p.reactions) ? p.reactions.map(r => r.emoji) : [],
+      reactions: undefined
+    }));
+    res.json(enriched);
+  } catch (err) {
+    console.error('GET posts failed:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// POST create post (text + optional files)
+app.post('/api/posts', authRequired, socialUpload.array('files', 6), async (req, res) => {
+  try {
+    const { text } = req.body;
+    if (!text || !text.trim()) return res.status(400).json({ error: 'Text required' });
+
+    const files = req.files || [];
+    const baseUrl = `${req.protocol}://${req.get('host')}`;
+
+    // Upload to Cloudinary when possible
+    const mediaData = [];
+    for (const file of files) {
+      let url;
+      try {
+        let resourceType = 'image';
+        if (file.mimetype.startsWith('video/')) resourceType = 'video';
+        else if (file.mimetype.startsWith('audio/')) resourceType = 'video'; // Cloudinary treats audio as video
+        else if (!file.mimetype.startsWith('image/')) resourceType = 'raw';
+
+        if (cloudinaryReady && resourceType !== 'raw') {
+          url = await pushToCloudinary(file.path, resourceType);
+        } else {
+          url = `${baseUrl}/uploads/${file.filename}`;
+        }
+      } catch (e) {
+        console.error('Social media upload failed:', e.message);
+        url = `${baseUrl}/uploads/${file.filename}`;
+      }
+
+      let type = 'DOCUMENT';
+      if (file.mimetype.startsWith('image/')) type = 'IMAGE';
+      else if (file.mimetype.startsWith('video/')) type = 'VIDEO';
+      else if (file.mimetype.startsWith('audio/')) type = 'AUDIO';
+
+      mediaData.push({
+        type, url,
+        filename: file.originalname,
+        mimeType: file.mimetype,
+        size: file.size
+      });
+    }
+
+    const post = await prisma.post.create({
+      data: {
+        userId: req.user.id,
+        text: text.trim(),
+        media: mediaData.length ? { create: mediaData } : undefined
+      },
+      include: {
+        user: { select: { id: true, name: true, avatarUrl: true } },
+        media: true,
+        _count: { select: { comments: true, reactions: true } }
+      }
+    });
+    res.status(201).json({ ...post, myReactions: [] });
+  } catch (err) {
+    console.error('POST create failed:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// DELETE own post (or admin)
+app.delete('/api/posts/:id', authRequired, async (req, res) => {
+  try {
+    const post = await prisma.post.findUnique({ where: { id: req.params.id } });
+    if (!post) return res.status(404).json({ error: 'Post not found' });
+    if (post.userId !== req.user.id && req.user.role !== 'ADMIN') {
+      return res.status(403).json({ error: 'Not allowed' });
+    }
+    await prisma.post.delete({ where: { id: req.params.id } });
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('DELETE post failed:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// POST react to a post (toggle emoji)
+app.post('/api/posts/:id/react', authRequired, async (req, res) => {
+  try {
+    const { emoji } = req.body;
+    if (!emoji) return res.status(400).json({ error: 'emoji required' });
+    const existing = await prisma.postReaction.findUnique({
+      where: { postId_userId_emoji: { postId: req.params.id, userId: req.user.id, emoji } }
+    });
+    if (existing) {
+      await prisma.postReaction.delete({ where: { id: existing.id } });
+      return res.json({ added: false });
+    }
+    await prisma.postReaction.create({
+      data: { postId: req.params.id, userId: req.user.id, emoji }
+    });
+    res.json({ added: true });
+  } catch (err) {
+    console.error('REACT failed:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// GET post comments (flat — build tree in frontend)
+app.get('/api/posts/:id/comments', async (req, res) => {
+  try {
+    const comments = await prisma.postComment.findMany({
+      where: { postId: req.params.id },
+      orderBy: { createdAt: 'asc' },
+      include: { user: { select: { id: true, name: true, avatarUrl: true } } }
+    });
+    res.json(comments);
+  } catch (err) {
+    console.error('GET post comments failed:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// POST comment
+app.post('/api/posts/:id/comments', authRequired, async (req, res) => {
+  try {
+    const { text, parentId } = req.body;
+    if (!text || !text.trim()) return res.status(400).json({ error: 'Text required' });
+    const comment = await prisma.postComment.create({
+      data: {
+        postId: req.params.id,
+        userId: req.user.id,
+        text: text.trim(),
+        parentId: parentId || null
+      },
+      include: { user: { select: { id: true, name: true, avatarUrl: true } } }
+    });
+    res.status(201).json(comment);
+  } catch (err) {
+    console.error('POST comment failed:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// DELETE comment
+app.delete('/api/posts/comments/:id', authRequired, async (req, res) => {
+  try {
+    const c = await prisma.postComment.findUnique({ where: { id: req.params.id } });
+    if (!c) return res.status(404).json({ error: 'Comment not found' });
+    if (c.userId !== req.user.id && req.user.role !== 'ADMIN') {
+      return res.status(403).json({ error: 'Not allowed' });
+    }
+    await prisma.postComment.delete({ where: { id: req.params.id } });
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('DELETE comment failed:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
 if (!process.env.DATABASE_URL) {
   console.error('FATAL: DATABASE_URL is not set. Check backend/.env');
   process.exit(1);
