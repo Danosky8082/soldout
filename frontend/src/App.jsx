@@ -637,6 +637,25 @@ function highlightText(text, query) {
 
 export default function App() {
 
+  // Automatic access-token refresh every 12 minutes
+useEffect(() => {
+  const refreshTimer = setInterval(async () => {
+    const token = localStorage.getItem('soldout_token');
+
+    if (!token) return;
+
+    const result = await tryRefreshToken();
+
+    if (!result?.token) {
+      console.warn('[Auth] Automatic token refresh failed or returned no token.');
+    } else {
+      console.log('[Auth] Access token refreshed successfully.');
+    }
+  }, 12 * 60 * 1000);
+
+  return () => clearInterval(refreshTimer);
+}, []);
+
   
   const [page, setPage] = useState('home');
   const [videos, setVideos] = useState([]);
@@ -1352,14 +1371,14 @@ apiFetch(`/me/notifications`, { headers: authHeaders() })
   .catch(() => {});
   }
 
-    // Proactive token refresh every 12 minutes
-  const refreshTimer = setInterval(() => {
-    if (localStorage.getItem('soldout_token')) {
-      tryRefreshToken();
-    }
-  }, 12 * 60 * 1000);
+  //   // Proactive token refresh every 12 minutes
+  // const refreshTimer = setInterval(() => {
+  //   if (localStorage.getItem('soldout_token')) {
+  //     tryRefreshToken();
+  //   }
+  // }, 12 * 60 * 1000);
 
-  return () => clearInterval(refreshTimer);
+  // return () => clearInterval(refreshTimer);
 
   // Check push subscription
 if ('serviceWorker' in navigator && 'PushManager' in window && savedUser) {
@@ -1370,19 +1389,7 @@ if ('serviceWorker' in navigator && 'PushManager' in window && savedUser) {
 }
 }, []);
 
-  // ← NEW: Auto-refresh when the app loads with a stored user
-  useEffect(() => {
-    const token = localStorage.getItem('soldout_token');
-    const userStr = localStorage.getItem('soldout_user');
-    if (token && userStr) {
-      // Probe /auth/me — if it fails, try refreshing the token
-      apiFetch(`/auth/me`, { headers: authHeaders() })
-        .then(r => {
-          if (!r.ok) return tryRefreshToken();
-        })
-        .catch(() => {});
-    }
-  }, []);
+  
 
   useEffect(() => {
   const params = new URLSearchParams(window.location.search);
