@@ -167,6 +167,34 @@ function Avatar({ name, url, size = 32, className = '' }) {
   );
 }
 
+const EMOJI_LIST = [
+  '😀','😂','🤣','😊','😍','🥰','😎','🤩','😢','😭','😡','🤔',
+  '👍','👎','👏','🙌','🔥','❤️','💯','🎉','✨','💪','🙏','👀',
+  '😅','🤗','😴','🤯','🥳','😇','🤝','👌','💔','😱','😤','🤢'
+];
+
+function EmojiPicker({ onPick, onClose }) {
+  return (
+    <div
+      className="absolute bottom-full mb-2 right-0 bg-[#181818] border border-gray-700 rounded-xl shadow-2xl p-2 z-30 w-[280px]"
+      onClick={(e) => e.stopPropagation()}
+    >
+      <div className="grid grid-cols-6 gap-1">
+        {EMOJI_LIST.map(emoji => (
+          <button
+            key={emoji}
+            type="button"
+            onClick={() => { onPick(emoji); onClose(); }}
+            className="text-lg hover:bg-[#272727] rounded p-1.5 transition"
+          >
+            {emoji}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function TopProgress({ active }) {
   return (
     <div className={`fixed top-0 left-0 right-0 h-0.5 z-[100] transition-opacity ${active ? 'opacity-100' : 'opacity-0'}`}>
@@ -609,33 +637,6 @@ function highlightText(text, query) {
 
 export default function App() {
 
-  const EMOJI_LIST = [
-  '😀','😂','🤣','😊','😍','🥰','😎','🤩','😢','😭','😡','🤔',
-  '👍','👎','👏','🙌','🔥','❤️','💯','🎉','✨','💪','🙏','👀',
-  '😅','🤗','😴','🤯','🥳','😇','🤝','👌','💔','😱','😤','🤢'
-];
-
-function EmojiPicker({ onPick, onClose }) {
-  return (
-    <div
-      className="absolute bottom-full mb-2 right-0 bg-[#181818] border border-gray-700 rounded-xl shadow-2xl p-2 z-30 w-[280px]"
-      onClick={(e) => e.stopPropagation()}
-    >
-      <div className="grid grid-cols-6 gap-1">
-        {EMOJI_LIST.map(emoji => (
-          <button
-            key={emoji}
-            type="button"
-            onClick={() => { onPick(emoji); onClose(); }}
-            className="text-lg hover:bg-[#272727] rounded p-1.5 transition"
-          >
-            {emoji}
-          </button>
-        ))}
-      </div>
-    </div>
-  );
-}
   
   const [page, setPage] = useState('home');
   const [videos, setVideos] = useState([]);
@@ -5682,220 +5683,45 @@ function AdminReports() {
 
 
 function EditVideoModal({ editingVideo, setEditingVideo, categories, onSave }) {
-  const [form, setForm] = useState(editingVideo);
+  const [form, setForm] = useState(() => ({
+    ...editingVideo,
+    title: editingVideo?.title || '',
+    description: editingVideo?.description || '',
+    synopsis: editingVideo?.synopsis || '',
+    categoryIds: editingVideo?.categoryIds || []
+  }));
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState('');
+
+  useEffect(() => {
+    if (!editingVideo) return;
+    setForm({
+      ...editingVideo,
+      title: editingVideo.title || '',
+      description: editingVideo.description || '',
+      synopsis: editingVideo.synopsis || '',
+      categoryIds: editingVideo.categoryIds || []
+    });
+    setErr('');
+  }, [editingVideo]);
 
   if (!editingVideo) return null;
 
   const toggleCat = (id) => {
-    const has = form.categoryIds.includes(id);
-    setForm({
-      ...form,
-      categoryIds: has ? form.categoryIds.filter(x => x !== id) : [...form.categoryIds, id]
+    setForm(prev => {
+      const ids = prev.categoryIds || [];
+      const has = ids.includes(id);
+      return {
+        ...prev,
+        categoryIds: has ? ids.filter(x => x !== id) : [...ids, id]
+      };
     });
   };
 
-  function PostCard({ post, user, onReact, onOpenComments, reactionPickerOpen, setReactionPickerOpen, onDelete }) {
-  const REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🔥'];
-  const countsByEmoji = {};
-  (post.reactionsList || []).forEach(r => countsByEmoji[r.emoji] = (countsByEmoji[r.emoji] || 0) + 1);
-
-  return (
-    <div className="bg-[#181818] border border-gray-800 rounded-2xl overflow-hidden">
-      {/* Header */}
-      <div className="p-4 flex items-center gap-3">
-        <Avatar name={post.user.name} url={post.user.avatarUrl} size={40} />
-        <div className="flex-1">
-          <p className="font-semibold text-white">{post.user.name}</p>
-          <p className="text-[11px] text-gray-500">{new Date(post.createdAt).toLocaleString()}</p>
-        </div>
-        {(user?.id === post.user.id || user?.role === 'ADMIN') && (
-          <button onClick={onDelete} className="text-gray-500 hover:text-red-400 text-sm">Delete</button>
-        )}
-      </div>
-
-      {/* Text */}
-      {post.text && (
-        <p className="px-4 pb-3 text-sm text-gray-200 whitespace-pre-wrap break-words">{post.text}</p>
-      )}
-
-      {/* Media */}
-      {post.media?.length > 0 && (
-        <div className="px-4 pb-3 space-y-2">
-          {post.media.map(m => (
-            <div key={m.id}>
-              {m.type === 'IMAGE' && (
-                <img src={m.url} alt={m.filename || ''} className="rounded-xl max-h-[400px] w-full object-cover" />
-              )}
-              {m.type === 'VIDEO' && (
-                <video src={m.url} controls className="rounded-xl w-full max-h-[400px] bg-black" />
-              )}
-              {m.type === 'AUDIO' && (
-                <div className="bg-[#121212] rounded-xl p-3">
-                  <p className="text-xs text-gray-400 mb-2">🎵 {m.filename || 'Audio'}</p>
-                  <audio controls src={m.url} className="w-full" />
-                </div>
-              )}
-              {m.type === 'DOCUMENT' && (
-                <a href={m.url} target="_blank" rel="noreferrer" className="flex items-center gap-2 bg-[#121212] border border-gray-800 rounded-xl p-3 hover:border-gray-700">
-                  <span className="text-xl">📎</span>
-                  <span className="text-sm text-gray-200 truncate">{m.filename || 'Document'}</span>
-                  <span className="ml-auto text-xs text-gray-500">Download</span>
-                </a>
-              )}
-            </div>
-          ))}
-        </div>
-      )}
-
-      {/* Reaction bar */}
-      <div className="px-4 pb-3 flex items-center gap-2 flex-wrap">
-        {Object.entries(countsByEmoji).map(([emoji, count]) => (
-          <button
-            key={emoji}
-            onClick={() => onReact(emoji)}
-            className="text-xs px-2 py-1 rounded-full bg-[#121212] border border-gray-800 hover:border-gray-700 flex items-center gap-1"
-          >
-            {emoji} <span className="text-gray-400">{count}</span>
-          </button>
-        ))}
-
-        <div className="relative ml-auto">
-          <button
-            onClick={() => setReactionPickerOpen(!reactionPickerOpen)}
-            className="text-xs px-3 py-1 rounded-full bg-[#121212] border border-gray-800 hover:border-red-600 text-gray-300"
-          >
-            😊 React
-          </button>
-          {reactionPickerOpen && (
-            <div className="absolute bottom-full mb-2 right-0 bg-[#181818] border border-gray-700 rounded-xl shadow-xl p-2 z-20 flex gap-1">
-              {REACTIONS.map(e => (
-                <button key={e} onClick={() => onReact(e)} className="text-xl hover:scale-125 transition p-1">
-                  {e}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-
-        <button
-          onClick={onOpenComments}
-          className="text-xs px-3 py-1 rounded-full bg-[#121212] border border-gray-800 hover:border-gray-700 text-gray-300"
-        >
-          💬 {post._count?.comments || 0} Comments
-        </button>
-      </div>
-    </div>
-  );
-}
-
-function PostCommentThread({ comment, allComments, depth, replyTo, setReplyTo, replyText, setReplyText, onSubmitReply, onDelete, user }) {
-  const replies = allComments.filter(c => c.parentId === comment.id);
-  const indent = Math.min(depth, 4) * 20;
-  return (
-    <div style={{ marginLeft: indent }} className="space-y-2">
-      <div className="flex gap-2">
-        <Avatar name={comment.user.name} url={comment.user.avatarUrl} size={28} />
-        <div className="flex-1">
-          <p className="text-xs font-semibold text-gray-200">{comment.user.name}</p>
-          <p className="text-sm text-gray-300 break-words">{comment.text}</p>
-          <div className="flex gap-3 mt-1">
-            <button onClick={() => setReplyTo(replyTo === comment.id ? null : comment.id)} className="text-xs text-gray-400 hover:text-red-400">Reply</button>
-            {(user?.id === comment.userId || user?.role === 'ADMIN') && (
-              <button onClick={() => onDelete(comment.id)} className="text-xs text-gray-400 hover:text-red-400">Delete</button>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {replyTo === comment.id && (
-        <form onSubmit={(e) => onSubmitReply(e, comment.id)} className="ml-10 flex gap-2">
-          <input
-            value={replyText}
-            onChange={(e) => setReplyText(e.target.value)}
-            placeholder="Reply..."
-            className="flex-1 bg-transparent border-b border-gray-700 text-sm px-2 py-1 outline-none text-gray-100"
-          />
-          <button className="text-xs bg-white text-black px-3 py-1 rounded-full">Send</button>
-        </form>
-      )}
-
-      {replies.map(r => (
-        <PostCommentThread
-          key={r.id}
-          comment={r}
-          allComments={allComments}
-          depth={depth + 1}
-          replyTo={replyTo}
-          setReplyTo={setReplyTo}
-          replyText={replyText}
-          setReplyText={setReplyText}
-          onSubmitReply={onSubmitReply}
-          onDelete={onDelete}
-          user={user}
-        />
-      ))}
-    </div>
-  );
-}
-
-  function ReplyForm({ onSubmit, value, onChange, placeholder, busy }) {
-  const [emojiOpen, setEmojiOpen] = useState(false);
-  return (
-    <form onSubmit={onSubmit} className="ml-6 sm:ml-11 flex gap-2 relative">
-      <input
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        placeholder={placeholder}
-        className="flex-1 bg-transparent border-b border-gray-700 text-sm px-2 py-1 outline-none text-gray-100"
-      />
-      <div className="relative">
-        <button
-          type="button"
-          onClick={() => setEmojiOpen(o => !o)}
-          className="text-lg hover:scale-110 transition"
-          title="Add emoji"
-        >
-          😊
-        </button>
-        {emojiOpen && (
-          <EmojiPicker
-            onPick={(emoji) => onChange(value + emoji)}
-            onClose={() => setEmojiOpen(false)}
-          />
-        )}
-      </div>
-      <button disabled={busy} className="text-xs bg-white text-black px-3 py-1 rounded-full disabled:opacity-50">Send</button>
-    </form>
-  );
-}
-
-  function ReplyForm({ onSubmit, value, onChange, placeholder, busy, noMargin = false }) {
-  const [emojiOpen, setEmojiOpen] = useState(false);
-  return (
-    <form onSubmit={onSubmit} className={`${noMargin ? '' : 'ml-6 sm:ml-11'} flex gap-2 relative mb-6`}>
-       <input value={value}
-        onChange={(e) => onChange(e.target.value)}
-        placeholder={placeholder}
-        className="flex-1 bg-transparent border-b border-gray-700 text-sm px-2 py-1 outline-none text-gray-100"
-      />
-      <div className="relative">
-        <button type="button" onClick={() => setEmojiOpen(o => !o)} className="text-lg hover:scale-110 transition" title="Add emoji">😊</button>
-        {emojiOpen && <EmojiPicker onPick={(emoji) => onChange(value + emoji)} onClose={() => setEmojiOpen(false)} />}
-      </div>
-      <button type="submit" disabled={busy} className="bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white px-4 py-1.5 rounded-full flex items-center gap-1 text-sm">
-        <Send className="w-4 h-4" /> Post
-      </button>
-    </form>
-  );
-}
-
-  
-
   const save = async (e) => {
     e.preventDefault();
-    setSaving(true); setErr('');
+    setSaving(true);
+    setErr('');
     try {
       const res = await fetch(`${API}/me/videos/${form.id}`, {
         method: 'PUT',
@@ -5903,59 +5729,64 @@ function PostCommentThread({ comment, allComments, depth, replyTo, setReplyTo, r
         body: JSON.stringify(form)
       });
       const json = await res.json();
-      if (!res.ok) throw new Error(json.error);
+      if (!res.ok) throw new Error(json.error || 'Could not update video');
       await onSave();
       setEditingVideo(null);
-    } catch (e) { setErr(e.message); }
-    finally { setSaving(false); }
+    } catch (e) {
+      setErr(e.message);
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
     <div className="fixed inset-0 z-[95] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-      <form onSubmit={save} className="bg-[#181818] border border-gray-800 rounded-xl p-6 max-w-lg w-full space-y-3 animate-pop">
+      <form onSubmit={save} className="bg-[#181818] border border-gray-800 rounded-xl p-6 max-w-lg w-full space-y-3 animate-pop max-h-[90vh] overflow-y-auto">
         <h2 className="text-lg font-bold text-white flex items-center gap-2">
           <Pencil className="w-5 h-5 text-red-500" /> Edit Video
         </h2>
 
         <div>
-  <input
-    required
-    maxLength={120}
-    value={form.title}
-    onChange={(e) => setForm({ ...form, title: e.target.value })}
-    placeholder="Title"
-    className="w-full bg-[#121212] border border-gray-700 p-2 rounded-lg text-sm text-gray-100"
-  />
-  <p className="text-[10px] text-gray-500 mt-1 text-right">{form.title.length} / 120</p>
-</div>
+          <input
+            required
+            maxLength={120}
+            value={form.title}
+            onChange={(e) => setForm(prev => ({ ...prev, title: e.target.value }))}
+            placeholder="Title"
+            className="w-full bg-[#121212] border border-gray-700 p-2 rounded-lg text-sm text-gray-100"
+          />
+          <p className="text-[10px] text-gray-500 mt-1 text-right">{form.title.length} / 120</p>
+        </div>
+
         <div>
-  <textarea
-    maxLength={1000}
-    value={form.description}
-    onChange={(e) => setForm({ ...form, description: e.target.value })}
-    placeholder="Description"
-    rows={2}
-    className="w-full bg-[#121212] border border-gray-700 p-2 rounded-lg text-sm text-gray-100"
-  />
-  <p className="text-[10px] text-gray-500 mt-1 text-right">{form.description.length} / 1000</p>
-</div>
+          <textarea
+            maxLength={1000}
+            value={form.description}
+            onChange={(e) => setForm(prev => ({ ...prev, description: e.target.value }))}
+            placeholder="Description"
+            rows={2}
+            className="w-full bg-[#121212] border border-gray-700 p-2 rounded-lg text-sm text-gray-100"
+          />
+          <p className="text-[10px] text-gray-500 mt-1 text-right">{form.description.length} / 1000</p>
+        </div>
+
         <div>
-  <textarea
-    maxLength={2000}
-    value={form.synopsis}
-    onChange={(e) => setForm({ ...form, synopsis: e.target.value })}
-    placeholder="Synopsis"
-    rows={3}
-    className="w-full bg-[#121212] border border-gray-700 p-2 rounded-lg text-sm text-gray-100"
-  />
-  <p className="text-[10px] text-gray-500 mt-1 text-right">{form.synopsis.length} / 2000</p>
-</div>
+          <textarea
+            maxLength={2000}
+            value={form.synopsis}
+            onChange={(e) => setForm(prev => ({ ...prev, synopsis: e.target.value }))}
+            placeholder="Synopsis"
+            rows={3}
+            className="w-full bg-[#121212] border border-gray-700 p-2 rounded-lg text-sm text-gray-100"
+          />
+          <p className="text-[10px] text-gray-500 mt-1 text-right">{form.synopsis.length} / 2000</p>
+        </div>
 
         <div>
           <label className="block text-xs text-gray-400 mb-1">Categories</label>
           <div className="flex flex-wrap gap-2">
-            {categories.map(c => {
-              const active = form.categoryIds.includes(c.id);
+            {(categories || []).map(c => {
+              const active = (form.categoryIds || []).includes(c.id);
               return (
                 <button
                   type="button"
@@ -5993,3 +5824,248 @@ function PostCommentThread({ comment, allComments, depth, replyTo, setReplyTo, r
   );
 }
 
+function PostCard({
+  post,
+  user,
+  onReact,
+  onOpenComments,
+  reactionPickerOpen,
+  setReactionPickerOpen,
+  onDelete
+}) {
+  const REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🔥'];
+  const counts = {};
+
+  if (Array.isArray(post.reactions)) {
+    post.reactions.forEach(r => {
+      const emoji = typeof r === 'string' ? r : r.emoji;
+      if (emoji) counts[emoji] = (counts[emoji] || 0) + 1;
+    });
+  } else if (Array.isArray(post.myReactions) && post.myReactions.length) {
+    post.myReactions.forEach(emoji => {
+      counts[emoji] = (counts[emoji] || 0) + 1;
+    });
+  }
+
+  return (
+    <div className="bg-[#181818] border border-gray-800 rounded-2xl overflow-hidden">
+      <div className="p-4 flex items-center gap-3">
+        <Avatar name={post.user?.name || 'User'} url={post.user?.avatarUrl} size={40} />
+        <div className="flex-1 min-w-0">
+          <p className="font-semibold text-white truncate">{post.user?.name || 'Unknown'}</p>
+          <p className="text-[11px] text-gray-500">
+            {post.createdAt ? new Date(post.createdAt).toLocaleString() : ''}
+          </p>
+        </div>
+        {(user?.id === post.userId || user?.role === 'ADMIN') && (
+          <button onClick={onDelete} className="text-xs text-gray-500 hover:text-red-400 transition">
+            Delete
+          </button>
+        )}
+      </div>
+
+      {post.text && (
+        <p className="px-4 pb-3 text-sm text-gray-200 whitespace-pre-wrap break-words">
+          {post.text}
+        </p>
+      )}
+
+      {post.media?.length > 0 && (
+        <div className="px-4 pb-3 space-y-2">
+          {post.media.map((m, index) => (
+            <div key={m.id || `${m.url}-${index}`}>
+              {m.type === 'IMAGE' && (
+                <img
+                  src={m.url}
+                  alt={m.filename || ''}
+                  className="rounded-xl max-h-[420px] w-full object-cover"
+                />
+              )}
+              {m.type === 'VIDEO' && (
+                <video
+                  src={m.url}
+                  controls
+                  playsInline
+                  className="rounded-xl w-full max-h-[420px] bg-black"
+                />
+              )}
+              {m.type === 'AUDIO' && (
+                <div className="bg-[#121212] border border-gray-800 rounded-xl p-3">
+                  <p className="text-xs text-gray-400 mb-2">🎵 {m.filename || 'Audio'}</p>
+                  <audio controls src={m.url} className="w-full" />
+                </div>
+              )}
+              {m.type === 'DOCUMENT' && (
+                <a
+                  href={m.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="flex items-center gap-2 bg-[#121212] border border-gray-800 rounded-xl p-3 hover:border-gray-700 transition"
+                >
+                  <span className="text-xl">📎</span>
+                  <span className="text-sm text-gray-200 truncate flex-1">{m.filename || 'Document'}</span>
+                  <span className="text-xs text-gray-500">Download</span>
+                </a>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+
+      <div className="px-4 pb-4 flex items-center gap-2 flex-wrap">
+        {Object.entries(counts).map(([emoji, count]) => (
+          <button
+            key={emoji}
+            onClick={() => onReact(emoji)}
+            className="text-xs px-2 py-1 rounded-full bg-[#121212] border border-gray-800 hover:border-gray-600 flex items-center gap-1"
+          >
+            {emoji} <span className="text-gray-400">{count}</span>
+          </button>
+        ))}
+
+        <div className="relative ml-auto">
+          <button
+            onClick={() => setReactionPickerOpen(!reactionPickerOpen)}
+            className="text-xs px-3 py-1.5 rounded-full bg-[#121212] border border-gray-800 hover:border-red-600 text-gray-300 transition"
+          >
+            😊 React
+          </button>
+          {reactionPickerOpen && (
+            <div className="absolute bottom-full mb-2 right-0 bg-[#181818] border border-gray-700 rounded-xl shadow-2xl p-2 z-20 flex gap-1">
+              {REACTIONS.map(emoji => (
+                <button
+                  key={emoji}
+                  onClick={() => {
+                    onReact(emoji);
+                    setReactionPickerOpen(false);
+                  }}
+                  className="text-xl hover:scale-125 transition p-1"
+                >
+                  {emoji}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <button
+          onClick={onOpenComments}
+          className="text-xs px-3 py-1.5 rounded-full bg-[#121212] border border-gray-800 hover:border-gray-600 text-gray-300 transition"
+        >
+          💬 {post._count?.comments || 0} Comments
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function PostCommentThread({
+  comment,
+  allComments,
+  depth,
+  replyTo,
+  setReplyTo,
+  replyText,
+  setReplyText,
+  onSubmitReply,
+  onDelete,
+  user
+}) {
+  const replies = (allComments || []).filter(c => c.parentId === comment.id);
+  const indent = Math.min(depth, 4) * 20;
+
+  return (
+    <div style={{ marginLeft: indent }} className="space-y-2">
+      <div className="flex gap-2">
+        <Avatar name={comment.user?.name || 'User'} url={comment.user?.avatarUrl} size={28} />
+        <div className="flex-1 min-w-0">
+          <p className="text-xs font-semibold text-gray-200">{comment.user?.name || 'Unknown'}</p>
+          <p className="text-sm text-gray-300 break-words whitespace-pre-wrap">{comment.text}</p>
+          <div className="flex gap-3 mt-1">
+            <button
+              onClick={() => setReplyTo(replyTo === comment.id ? null : comment.id)}
+              className="text-xs text-gray-400 hover:text-red-400"
+            >
+              Reply
+            </button>
+            {(user?.id === comment.userId || user?.role === 'ADMIN') && (
+              <button
+                onClick={() => onDelete(comment.id)}
+                className="text-xs text-gray-400 hover:text-red-400"
+              >
+                Delete
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {replyTo === comment.id && (
+        <ReplyForm
+          onSubmit={(e) => onSubmitReply(e, comment.id)}
+          value={replyText}
+          onChange={setReplyText}
+          placeholder="Reply..."
+          busy={false}
+        />
+      )}
+
+      {replies.map(reply => (
+        <PostCommentThread
+          key={reply.id}
+          comment={reply}
+          allComments={allComments}
+          depth={depth + 1}
+          replyTo={replyTo}
+          setReplyTo={setReplyTo}
+          replyText={replyText}
+          setReplyText={setReplyText}
+          onSubmitReply={onSubmitReply}
+          onDelete={onDelete}
+          user={user}
+        />
+      ))}
+    </div>
+  );
+}
+
+function ReplyForm({ onSubmit, value, onChange, placeholder, busy, noMargin = false }) {
+  const [emojiOpen, setEmojiOpen] = useState(false);
+
+  return (
+    <form
+      onSubmit={onSubmit}
+      className={`${noMargin ? '' : 'ml-6 sm:ml-11'} flex gap-2 relative mb-6`}
+    >
+      <input
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={placeholder}
+        className="flex-1 bg-transparent border-b border-gray-700 text-sm px-2 py-1 outline-none text-gray-100"
+      />
+      <div className="relative">
+        <button
+          type="button"
+          onClick={() => setEmojiOpen(open => !open)}
+          className="text-lg hover:scale-110 transition"
+          title="Add emoji"
+        >
+          😊
+        </button>
+        {emojiOpen && (
+          <EmojiPicker
+            onPick={(emoji) => onChange(value + emoji)}
+            onClose={() => setEmojiOpen(false)}
+          />
+        )}
+      </div>
+      <button
+        type="submit"
+        disabled={busy}
+        className="bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white px-4 py-1.5 rounded-full flex items-center gap-1 text-sm"
+      >
+        <Send className="w-4 h-4" /> Post
+      </button>
+    </form>
+  );
+}
