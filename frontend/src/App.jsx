@@ -3058,32 +3058,27 @@ const sortedComments = (list) => {
   </div>
 </div>
 
-       <form onSubmit={(e) => postComment(e, null)} className="flex gap-2 mb-6">
-  <div className="flex-1 relative">
-    <input
-      value={commentText}
-      onChange={(e) => setCommentText(e.target.value)}
-      placeholder={user ? 'Add a public comment...' : 'Sign in to comment...'}
-      className="w-full bg-[#121212] border border-gray-800 rounded-full px-4 py-2.5 text-sm text-gray-100 focus:outline-none focus:border-red-600 focus:ring-2 focus:ring-red-600/20 transition"
-    />
-  </div>
-  <ReplyForm
+       <form
   onSubmit={(e) => postComment(e, null)}
-  value={commentText}
-  onChange={setCommentText}
-  placeholder={user ? 'Add a public comment...' : 'Sign in to comment...'}
-  busy={commentBusy}
-  noMargin={true}
-/>
+  className="flex gap-2 mb-6 items-center"
+>
+  <input
+    value={commentText}
+    onChange={(e) => setCommentText(e.target.value)}
+    placeholder={user ? 'Add a public comment...' : 'Sign in to comment...'}
+    className="flex-1 min-w-0 bg-[#121212] border border-gray-800 rounded-full px-4 py-2.5 text-sm text-gray-100 focus:outline-none focus:border-red-600 focus:ring-2 focus:ring-red-600/20 transition"
+    disabled={!user || commentBusy}
+  />
+
   <button
     type="submit"
-    disabled={commentBusy}
+    disabled={!user || commentBusy || !commentText.trim()}
     className="bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white px-5 py-2.5 rounded-full flex items-center gap-1.5 text-sm font-semibold transition shadow-lg shadow-red-900/30"
   >
-    <Send className="w-4 h-4" /> Post
+    <Send className="w-4 h-4" />
+    Post
   </button>
 </form>
-
         <div className="space-y-5 max-h-[420px] overflow-y-auto pr-2 custom-scroll category-scroll">
           {sortedComments(selectedVideo.comments).map((c) => (
             <CommentThread
