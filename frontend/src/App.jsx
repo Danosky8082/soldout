@@ -1351,6 +1351,15 @@ apiFetch(`/me/notifications`, { headers: authHeaders() })
   .catch(() => {});
   }
 
+    // Proactive token refresh every 12 minutes
+  const refreshTimer = setInterval(() => {
+    if (localStorage.getItem('soldout_token')) {
+      tryRefreshToken();
+    }
+  }, 12 * 60 * 1000);
+
+  return () => clearInterval(refreshTimer);
+
   // Check push subscription
 if ('serviceWorker' in navigator && 'PushManager' in window && savedUser) {
   navigator.serviceWorker.getRegistration('/sw.js').then(async (reg) => {
@@ -4341,20 +4350,8 @@ const sortedComments = (list) => {
             {page === 'admin' && (
               user?.role === 'ADMIN' ? <AdminPanel /> : <p className="text-red-400">Admin access required.</p>
             )}
-          </FadeIn>
-        </main>
-      </div>
 
-          {editingVideo && (
-  <EditVideoModal
-    editingVideo={editingVideo}
-    setEditingVideo={setEditingVideo}
-    categories={categories}
-    onSave={fetchMyVideos}
-  />
-)}
-
-{page === 'socials' && (
+  {page === 'socials' && (
   <div className="animate-fadein max-w-2xl mx-auto space-y-4">
     <div className="flex items-center gap-3 mb-2">
       <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-red-600 to-amber-500 flex items-center justify-center shadow-lg shadow-red-900/40">
@@ -4481,6 +4478,20 @@ const sortedComments = (list) => {
     )}
   </div>
 )}
+
+          </FadeIn>
+        </main>
+      </div>
+
+          {editingVideo && (
+  <EditVideoModal
+    editingVideo={editingVideo}
+    setEditingVideo={setEditingVideo}
+    categories={categories}
+    onSave={fetchMyVideos}
+  />
+)}
+
 
       {/* Mobile bottom nav */}
 <div className="fixed bottom-0 left-0 right-0 z-40 bg-[#181818] border-t border-gray-800 md:hidden">
@@ -5534,6 +5545,7 @@ function AdminAnalytics() {
         setData(json);
       } catch (e) { setErr(e.message); }
     })();
+
   }, []);
 
   if (err) return <p className="text-red-400 text-sm">{err}</p>;
@@ -5684,57 +5696,6 @@ function EditVideoModal({ editingVideo, setEditingVideo, categories, onSave }) {
     });
   };
 
-  function ReplyForm({ onSubmit, value, onChange, placeholder, busy }) {
-  const [emojiOpen, setEmojiOpen] = useState(false);
-  return (
-    <form onSubmit={onSubmit} className="ml-6 sm:ml-11 flex gap-2 relative">
-      <input
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        placeholder={placeholder}
-        className="flex-1 bg-transparent border-b border-gray-700 text-sm px-2 py-1 outline-none text-gray-100"
-      />
-      <div className="relative">
-        <button
-          type="button"
-          onClick={() => setEmojiOpen(o => !o)}
-          className="text-lg hover:scale-110 transition"
-          title="Add emoji"
-        >
-          😊
-        </button>
-        {emojiOpen && (
-          <EmojiPicker
-            onPick={(emoji) => onChange(value + emoji)}
-            onClose={() => setEmojiOpen(false)}
-          />
-        )}
-      </div>
-      <button disabled={busy} className="text-xs bg-white text-black px-3 py-1 rounded-full disabled:opacity-50">Send</button>
-    </form>
-  );
-}
-
-  function ReplyForm({ onSubmit, value, onChange, placeholder, busy, noMargin = false }) {
-  const [emojiOpen, setEmojiOpen] = useState(false);
-  return (
-    <form onSubmit={onSubmit} className={`${noMargin ? '' : 'ml-6 sm:ml-11'} flex gap-2 relative mb-6`}>
-       <input value={value}
-        onChange={(e) => onChange(e.target.value)}
-        placeholder={placeholder}
-        className="flex-1 bg-transparent border-b border-gray-700 text-sm px-2 py-1 outline-none text-gray-100"
-      />
-      <div className="relative">
-        <button type="button" onClick={() => setEmojiOpen(o => !o)} className="text-lg hover:scale-110 transition" title="Add emoji">😊</button>
-        {emojiOpen && <EmojiPicker onPick={(emoji) => onChange(value + emoji)} onClose={() => setEmojiOpen(false)} />}
-      </div>
-      <button type="submit" disabled={busy} className="bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white px-4 py-1.5 rounded-full flex items-center gap-1 text-sm">
-        <Send className="w-4 h-4" /> Post
-      </button>
-    </form>
-  );
-}
-
   function PostCard({ post, user, onReact, onOpenComments, reactionPickerOpen, setReactionPickerOpen, onDelete }) {
   const REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🔥'];
   const countsByEmoji = {};
@@ -5878,6 +5839,59 @@ function PostCommentThread({ comment, allComments, depth, replyTo, setReplyTo, r
     </div>
   );
 }
+
+  function ReplyForm({ onSubmit, value, onChange, placeholder, busy }) {
+  const [emojiOpen, setEmojiOpen] = useState(false);
+  return (
+    <form onSubmit={onSubmit} className="ml-6 sm:ml-11 flex gap-2 relative">
+      <input
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={placeholder}
+        className="flex-1 bg-transparent border-b border-gray-700 text-sm px-2 py-1 outline-none text-gray-100"
+      />
+      <div className="relative">
+        <button
+          type="button"
+          onClick={() => setEmojiOpen(o => !o)}
+          className="text-lg hover:scale-110 transition"
+          title="Add emoji"
+        >
+          😊
+        </button>
+        {emojiOpen && (
+          <EmojiPicker
+            onPick={(emoji) => onChange(value + emoji)}
+            onClose={() => setEmojiOpen(false)}
+          />
+        )}
+      </div>
+      <button disabled={busy} className="text-xs bg-white text-black px-3 py-1 rounded-full disabled:opacity-50">Send</button>
+    </form>
+  );
+}
+
+  function ReplyForm({ onSubmit, value, onChange, placeholder, busy, noMargin = false }) {
+  const [emojiOpen, setEmojiOpen] = useState(false);
+  return (
+    <form onSubmit={onSubmit} className={`${noMargin ? '' : 'ml-6 sm:ml-11'} flex gap-2 relative mb-6`}>
+       <input value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={placeholder}
+        className="flex-1 bg-transparent border-b border-gray-700 text-sm px-2 py-1 outline-none text-gray-100"
+      />
+      <div className="relative">
+        <button type="button" onClick={() => setEmojiOpen(o => !o)} className="text-lg hover:scale-110 transition" title="Add emoji">😊</button>
+        {emojiOpen && <EmojiPicker onPick={(emoji) => onChange(value + emoji)} onClose={() => setEmojiOpen(false)} />}
+      </div>
+      <button type="submit" disabled={busy} className="bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white px-4 py-1.5 rounded-full flex items-center gap-1 text-sm">
+        <Send className="w-4 h-4" /> Post
+      </button>
+    </form>
+  );
+}
+
+  
 
   const save = async (e) => {
     e.preventDefault();
