@@ -2395,6 +2395,7 @@ const sortedComments = (list) => {
   </div>
   <SidebarBtn icon={<Clock />} label="Watch Later" active={page === 'watch-later'} onClick={() => { goTo('watch-later'); fetchMyPlaylists(); }} />
   <SidebarBtn icon={<PlaySquare />} label="Playlists" active={page === 'playlists'} onClick={() => { goTo('playlists'); fetchMyPlaylists(); }} />
+  <SidebarBtn icon={<MessageSquare />} label="Socials" active={page === 'socials'} onClick={() => { goTo('socials'); fetchPosts(); }} />
   <SidebarBtn icon={<BarChart3 />} label="Analytics" active={page === 'analytics'} onClick={() => { goTo('analytics'); fetchCreatorAnalytics(); }} />
   <SidebarBtn icon={<TrendingUp />} label="Earnings" active={page === 'earnings'} onClick={() => { goTo('earnings'); fetchEarnings(); fetchCoins(); }} />
   <SidebarBtn icon={<MessageSquare />} label="Messages" active={page === 'messages'} onClick={() => { goTo('messages'); fetchDmList(); }} />
