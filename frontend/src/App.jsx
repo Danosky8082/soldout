@@ -5718,7 +5718,11 @@ function EditVideoModal({ editingVideo, setEditingVideo, categories, onSave }) {
   const [emojiOpen, setEmojiOpen] = useState(false);
   return (
     <form onSubmit={onSubmit} className={`${noMargin ? '' : 'ml-6 sm:ml-11'} flex gap-2 relative mb-6`}>
-      <input ... />
+       <input value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={placeholder}
+        className="flex-1 bg-transparent border-b border-gray-700 text-sm px-2 py-1 outline-none text-gray-100"
+      />
       <div className="relative">
         <button type="button" onClick={() => setEmojiOpen(o => !o)} className="text-lg hover:scale-110 transition" title="Add emoji">😊</button>
         {emojiOpen && <EmojiPicker onPick={(emoji) => onChange(value + emoji)} onClose={() => setEmojiOpen(false)} />}
