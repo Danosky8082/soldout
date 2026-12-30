@@ -333,7 +333,7 @@ function ShortsFeed({ shorts, onOpen, onLike, user, requireAuth, onRefresh, star
   const [muted, setMuted] = useState(true);
   const [liking, setLiking] = useState(false);
 
-  const [commentsFor, setCommentsFor] = useState(null);  // the short object
+  const [commentsFor, setCommentsFor] = useState(null);
   const [counts, setCounts] = useState({});              // local overrides for comment counts
 
   // Track which short is visible using IntersectionObserver
@@ -507,6 +507,19 @@ function ShortsFeed({ shorts, onOpen, onLike, user, requireAuth, onRefresh, star
     </div>
   );
 }
+
+{commentsFor && (
+        <ShortCommentsPanel
+          video={commentsFor}
+          user={user}
+          requireAuth={requireAuth}
+          onClose={() => setCommentsFor(null)}
+          onCountChange={(id, delta) =>
+            setCounts(prev => ({ ...prev, [id]: (prev[id] ?? commentsFor._count?.comments ?? 0) + delta }))
+          }
+        />
+      )}
+  
 
 function ShortCommentsPanel({ video, user, requireAuth, onClose, onCountChange }) {
   const [comments, setComments] = useState([]);
@@ -3039,20 +3052,7 @@ const sortedComments = (list) => {
       />
     )}
 
-    {commentsFor && (
-  <ShortCommentsPanel
-    video={commentsFor}
-    user={user}
-    requireAuth={requireAuth}
-    onClose={() => setCommentsFor(null)}
-    onCountChange={(id, delta) =>
-      setCounts(prev => ({ ...prev, [id]: (prev[id] ?? commentsFor._count?.comments ?? 0) + delta }))
-    }
-  />
-)}
-  </div>
-)}
-
+    
            {page === 'watch' && selectedVideo && (
   <div className={theater ? 'space-y-4' : 'grid grid-cols-1 lg:grid-cols-3 gap-4 sm:gap-6 min-w-0'}>
     {/* LEFT (or full-width in theater mode) */}
