@@ -332,8 +332,7 @@ function ShortsFeed({ shorts, onOpen, onLike, user, requireAuth, onRefresh, star
   const [activeId, setActiveId] = useState(startId || shorts[0]?.id || null);
   const [muted, setMuted] = useState(true);
   const [liking, setLiking] = useState(false);
-
-  const [commentsFor, setCommentsFor] = useState(null);
+  const [commentsFor, setCommentsFor] = useState(null);   // 👈 add
   const [counts, setCounts] = useState({});              // local overrides for comment counts
 
   // Track which short is visible using IntersectionObserver
