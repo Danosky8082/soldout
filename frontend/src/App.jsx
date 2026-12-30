@@ -3516,122 +3516,40 @@ const sortedComments = (list) => {
   </div>
 )}{page === 'search' && searchResults && (
   <div className="animate-fadein">
-    <h1 className="text-xl font-bold text-white mb-3">
-      Search results for "{searchQuery}"
-    </h1>
+    <div className="flex items-center gap-2 mb-4 flex-wrap">
+      <h1 className="text-xl font-bold text-white">
+        Search results for "{searchQuery}"
+      </h1>
+      <span className="text-xs text-gray-500">
+        {searchResults.videos?.length || 0} videos · {searchResults.soundtracks?.length || 0} soundtracks
+      </span>
+    </div>
 
-    {/* Search filters */}
-<div className="flex flex-wrap items-center gap-2 mb-5">
-  <select
-    value={searchFilters.category}
-    onChange={(e) => {
-      const next = { ...searchFilters, category: e.target.value };
-      setSearchFilters(next);
-      runSearch(searchQuery, { filters: next });
-    }}
-    className="bg-[#1a1a1a] border border-gray-800 rounded-full px-3 py-1.5 text-xs text-gray-300"
-  >
-    <option value="">All categories</option>
-    {categories.filter(c => c.slug !== 'shorts').map(c => (
-      <option key={c.id} value={c.slug}>{c.name}</option>
-    ))}
-  </select>
-
-  <select
-    value={searchFilters.dateRange}
-    onChange={(e) => {
-      const next = { ...searchFilters, dateRange: e.target.value };
-      setSearchFilters(next);
-      runSearch(searchQuery, { filters: next });
-    }}
-    className="bg-[#1a1a1a] border border-gray-800 rounded-full px-3 py-1.5 text-xs text-gray-300"
-  >
-    <option value="all">Any time</option>
-    <option value="day">Today</option>
-    <option value="week">This week</option>
-    <option value="month">This month</option>
-    <option value="year">This year</option>
-  </select>
-
-  <select
-    value={searchFilters.sort}
-    onChange={(e) => {
-      const next = { ...searchFilters, sort: e.target.value };
-      setSearchFilters(next);
-      runSearch(searchQuery, { filters: next });
-    }}
-    className="bg-[#1a1a1a] border border-gray-800 rounded-full px-3 py-1.5 text-xs text-gray-300"
-  >
-    <option value="relevance">Relevance</option>
-    <option value="newest">Newest</option>
-    <option value="views">Most viewed</option>
-    <option value="likes">Most liked</option>
-  </select>
-
-  <select
-    value={searchFilters.durationMax}
-    onChange={(e) => {
-      const next = { ...searchFilters, durationMax: e.target.value };
-      setSearchFilters(next);
-      runSearch(searchQuery, { filters: next });
-    }}
-    className="bg-[#1a1a1a] border border-gray-800 rounded-full px-3 py-1.5 text-xs text-gray-300"
-  >
-    <option value="">Any length</option>
-    <option value="60">Under 1 min</option>
-    <option value="300">Under 5 min</option>
-    <option value="1200">Under 20 min</option>
-    <option value="3600">Under 1 hour</option>
-  </select>
-
-  <input
-    type="number"
-    placeholder="Min views"
-    value={searchFilters.minViews}
-    onChange={(e) => setSearchFilters({ ...searchFilters, minViews: e.target.value })}
-    onKeyDown={(e) => { if (e.key === 'Enter') runSearch(searchQuery, { filters: searchFilters }); }}
-    className="w-28 bg-[#1a1a1a] border border-gray-800 rounded-full px-3 py-1.5 text-xs text-gray-300"
-  />
-</div>
-
-    {/* Recent searches */}
-    {recentSearches.length > 0 && (
-      <div className="flex items-center gap-2 mb-4 flex-wrap">
-        <Clock className="w-3.5 h-3.5 text-gray-500" />
-        <span className="text-xs text-gray-500">Recent:</span>
-        {recentSearches.map(r => (
-          <button
-            key={r}
-            onClick={() => runSearch(r)}
-            className="text-xs px-2 py-1 rounded-full bg-[#272727] hover:bg-gray-700 text-gray-300"
-          >
-            {r}
-          </button>
-        ))}
-        <button
-          onClick={() => { setRecentSearches([]); localStorage.removeItem('soldout_recent_searches'); }}
-          className="text-xs text-red-400 hover:text-red-300 ml-1"
-        >
-          Clear
-        </button>
-      </div>
-    )}
-
-    {/* Filter row */}
-    <div className="flex flex-wrap gap-2 mb-5">
+    {/* ── Filters ─────────────────────────────────────────── */}
+    <div className="flex flex-wrap items-center gap-2 mb-4">
       <select
         value={searchFilters.category}
-        onChange={(e) => { const f = { ...searchFilters, category: e.target.value }; setSearchFilters(f); runSearch(searchQuery, { filters: f }); }}
-        className="bg-[#181818] border border-gray-700 rounded-lg px-2 py-1.5 text-xs text-gray-300"
+        onChange={(e) => {
+          const f = { ...searchFilters, category: e.target.value };
+          setSearchFilters(f);
+          runSearch(searchQuery, { filters: f });
+        }}
+        className="bg-[#181818] border border-gray-700 rounded-full px-3 py-1.5 text-xs text-gray-300"
       >
         <option value="">All categories</option>
-        {categories.map(c => <option key={c.id} value={c.slug}>{c.name}</option>)}
+        {categories.filter(c => c.slug !== 'shorts').map(c => (
+          <option key={c.id} value={c.slug}>{c.name}</option>
+        ))}
       </select>
 
       <select
         value={searchFilters.dateRange}
-        onChange={(e) => { const f = { ...searchFilters, dateRange: e.target.value }; setSearchFilters(f); runSearch(searchQuery, { filters: f }); }}
-        className="bg-[#181818] border border-gray-700 rounded-lg px-2 py-1.5 text-xs text-gray-300"
+        onChange={(e) => {
+          const f = { ...searchFilters, dateRange: e.target.value };
+          setSearchFilters(f);
+          runSearch(searchQuery, { filters: f });
+        }}
+        className="bg-[#181818] border border-gray-700 rounded-full px-3 py-1.5 text-xs text-gray-300"
       >
         <option value="all">Any time</option>
         <option value="day">Last 24 hours</option>
@@ -3648,7 +3566,7 @@ const sortedComments = (list) => {
           setSearchFilters(f);
           runSearch(searchQuery, { filters: f });
         }}
-        className="bg-[#181818] border border-gray-700 rounded-lg px-2 py-1.5 text-xs text-gray-300"
+        className="bg-[#181818] border border-gray-700 rounded-full px-3 py-1.5 text-xs text-gray-300"
       >
         <option value="-">Any duration</option>
         <option value="-60">Under 1 min</option>
@@ -3659,8 +3577,12 @@ const sortedComments = (list) => {
 
       <select
         value={searchFilters.minViews}
-        onChange={(e) => { const f = { ...searchFilters, minViews: e.target.value }; setSearchFilters(f); runSearch(searchQuery, { filters: f }); }}
-        className="bg-[#181818] border border-gray-700 rounded-lg px-2 py-1.5 text-xs text-gray-300"
+        onChange={(e) => {
+          const f = { ...searchFilters, minViews: e.target.value };
+          setSearchFilters(f);
+          runSearch(searchQuery, { filters: f });
+        }}
+        className="bg-[#181818] border border-gray-700 rounded-full px-3 py-1.5 text-xs text-gray-300"
       >
         <option value="">Any views</option>
         <option value="100">100+ views</option>
@@ -3670,8 +3592,12 @@ const sortedComments = (list) => {
 
       <select
         value={searchFilters.sort}
-        onChange={(e) => { const f = { ...searchFilters, sort: e.target.value }; setSearchFilters(f); runSearch(searchQuery, { filters: f }); }}
-        className="bg-[#181818] border border-gray-700 rounded-lg px-2 py-1.5 text-xs text-gray-300 ml-auto"
+        onChange={(e) => {
+          const f = { ...searchFilters, sort: e.target.value };
+          setSearchFilters(f);
+          runSearch(searchQuery, { filters: f });
+        }}
+        className="bg-[#181818] border border-gray-700 rounded-full px-3 py-1.5 text-xs text-gray-300 ml-auto"
       >
         <option value="relevance">Relevance</option>
         <option value="newest">Newest</option>
@@ -3680,126 +3606,126 @@ const sortedComments = (list) => {
       </select>
     </div>
 
-    {/* Tabs */}
-    <div className="flex gap-2 mb-5">
-      {['videos', 'soundtracks'].map(t => (
+    {/* ── Recent searches ─────────────────────────────────── */}
+    {recentSearches.length > 0 && (
+      <div className="flex items-center gap-2 mb-4 flex-wrap">
+        <Clock className="w-3.5 h-3.5 text-gray-500" />
+        <span className="text-xs text-gray-500">Recent:</span>
+        {recentSearches.map(r => (
+          <button
+            key={r}
+            onClick={() => runSearch(r)}
+            className="text-xs px-2 py-1 rounded-full bg-[#272727] hover:bg-gray-700 text-gray-300"
+          >
+            {r}
+          </button>
+        ))}
         <button
-          key={t}
-          onClick={() => setSearchTab(t)}
-          className={`px-3 py-1.5 rounded-lg text-sm font-medium transition ${searchTab === t ? 'bg-white text-black' : 'bg-[#272727] text-gray-300 hover:bg-gray-700'}`}
+          onClick={() => {
+            setRecentSearches([]);
+            localStorage.removeItem('soldout_recent_searches');
+          }}
+          className="text-xs text-red-400 hover:text-red-300 ml-1"
         >
-          {t === 'videos' ? `Videos (${searchResults.videos.length})` : `Soundtracks (${searchResults.soundtracks.length})`}
+          Clear
         </button>
-      ))}
+      </div>
+    )}
+
+    {/* ── Tabs ────────────────────────────────────────────── */}
+    <div className="flex gap-2 mb-5">
+      <button
+        onClick={() => setSearchTab('videos')}
+        className={`px-4 py-1.5 rounded-full text-xs font-semibold transition ${
+          searchTab === 'videos'
+            ? 'bg-white text-black'
+            : 'bg-[#181818] border border-gray-800 text-gray-300 hover:bg-[#272727]'
+        }`}
+      >
+        Videos ({searchResults.videos?.length || 0})
+      </button>
+      <button
+        onClick={() => setSearchTab('soundtracks')}
+        className={`px-4 py-1.5 rounded-full text-xs font-semibold transition ${
+          searchTab === 'soundtracks'
+            ? 'bg-white text-black'
+            : 'bg-[#181818] border border-gray-800 text-gray-300 hover:bg-[#272727]'
+        }`}
+      >
+        Soundtracks ({searchResults.soundtracks?.length || 0})
+      </button>
     </div>
 
-    <div className="flex gap-2 mb-4">
-  <button
-    onClick={() => setSearchTab('videos')}
-    className={`px-4 py-1.5 rounded-full text-xs font-semibold ${
-      searchTab === 'videos' ? 'bg-white text-black' : 'bg-[#181818] border border-gray-800 text-gray-300'
-    }`}
-  >
-    Videos ({searchResults?.videos?.length || 0})
-  </button>
-  <button
-    onClick={() => setSearchTab('soundtracks')}
-    className={`px-4 py-1.5 rounded-full text-xs font-semibold ${
-      searchTab === 'soundtracks' ? 'bg-white text-black' : 'bg-[#181818] border border-gray-800 text-gray-300'
-    }`}
-  >
-    Soundtracks ({searchResults?.soundtracks?.length || 0})
-  </button>
-</div>
-
+    {/* ── Videos tab ──────────────────────────────────────── */}
     {searchTab === 'videos' && (
-      searchResults.videos.length === 0 ? (
-        <p className="text-gray-400">No videos match "{searchQuery}".</p>
+      searchResults.videos?.length === 0 ? (
+        <EmptyState
+          icon={<Search className="w-12 h-12" />}
+          title="No videos match your search"
+          subtitle="Try different keywords, or check the Soundtracks tab."
+        />
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
           {searchResults.videos.map(v => (
-            <div key={v.id} onClick={() => fetchSingleVideo(v.id)} className="cursor-pointer group animate-cardin">
-              <div className="relative rounded-xl overflow-hidden aspect-video bg-black w-full max-w-full sm:max-w-[260px]">
-                <img src={v.thumbnailUrl} alt={v.title} className="w-full h-full object-cover group-hover:scale-105 transition" />
-                <span className="absolute bottom-1.5 right-1.5 bg-black/80 text-white text-[10px] px-1.5 py-0.5 rounded">
-                  {v.duration}
-                </span>
-              </div>
-              <h3 className="font-semibold mt-2 line-clamp-2 text-sm text-gray-100 max-w-full sm:max-w-[260px]">
-                {highlightText(v.title, searchQuery)}
-              </h3>
-              <p className="text-xs text-gray-400">
-                {formatViews(v.views)} views • {v._count?.likes || 0} likes • {v._count?.comments || 0} comments
-              </p>
-            </div>
+            <VideoCard key={v.id} video={v} onOpen={fetchSingleVideo} />
           ))}
         </div>
       )
     )}
 
+    {/* ── Soundtracks tab ─────────────────────────────────── */}
     {searchTab === 'soundtracks' && (
-      searchResults.soundtracks.length === 0 ? (
-        <p className="text-gray-400">No soundtracks match "{searchQuery}".</p>
+      searchResults.soundtracks?.length === 0 ? (
+        <EmptyState
+          icon={<Music className="w-12 h-12" />}
+          title="No soundtracks match your search"
+          subtitle="Try searching for a song title or an artist name."
+        />
       ) : (
         <div className="space-y-2">
-          {searchResults.soundtracks.map(s => (
+          {searchResults.soundtracks.map(track => (
             <div
-              key={s.id}
-              onClick={() => fetchSingleVideo(s.video.id)}
-              className="flex gap-3 items-center bg-[#181818] border border-gray-800 rounded-lg p-3 cursor-pointer hover:bg-[#272727] transition"
+              key={track.id}
+              onClick={() => track.video?.id && fetchSingleVideo(track.video.id)}
+              className="flex items-center gap-3 bg-[#181818] border border-gray-800 rounded-xl p-3 hover:border-gray-700 cursor-pointer transition"
             >
-              <img src={s.video.thumbnailUrl} alt={s.title} className="w-20 h-14 rounded object-cover" />
-              <div className="flex-1 min-w-0">
-                <p className="text-sm font-semibold text-gray-100 truncate">
-                  {highlightText(s.title, searchQuery)} — {highlightText(s.artist, searchQuery)}
-                </p>
-                <p className="text-xs text-gray-400 truncate">from video: {s.video.title}</p>
+              <div className="w-12 h-12 rounded-lg bg-[#272727] flex items-center justify-center shrink-0 overflow-hidden">
+                {track.video?.thumbnailUrl ? (
+                  <img
+                    src={track.video.thumbnailUrl}
+                    alt=""
+                    className="w-full h-full object-cover"
+                    loading="lazy"
+                  />
+                ) : (
+                  <Music className="w-5 h-5 text-purple-400" />
+                )}
               </div>
-              <Music className="w-4 h-4 text-purple-400" />
+
+              <div className="flex-1 min-w-0">
+                <p className="text-sm font-semibold text-white truncate">
+                  {highlightText(track.title, searchQuery)}
+                </p>
+                <p className="text-xs text-gray-400 truncate">
+                  {highlightText(track.artist, searchQuery)}
+                  {track.album ? ` · ${track.album}` : ''}
+                  {track.year ? ` (${track.year})` : ''}
+                </p>
+                {track.video?.title && (
+                  <p className="text-[10px] text-gray-500 truncate mt-0.5">
+                    in "{track.video.title}"
+                  </p>
+                )}
+              </div>
+
+              {track.video?.id && (
+                <PlaySquare className="w-4 h-4 text-gray-500 shrink-0" />
+              )}
             </div>
           ))}
         </div>
       )
     )}
-  </div>
-)}
-
- {searchResults?.soundtracks?.length > 0 && (
-  <div className="mt-10">
-    <div className="flex items-center gap-2 mb-3">
-      <Music className="w-5 h-5 text-purple-400" />
-      <h3 className="font-bold text-white">Soundtracks</h3>
-      <span className="text-xs text-gray-500">({searchResults.soundtracks.length})</span>
-    </div>
-    <div className="space-y-2">
-      {searchResults.soundtracks.map(track => (
-        <div
-          key={track.id}
-          onClick={() => track.video?.id && fetchSingleVideo(track.video.id)}
-          className="flex items-center gap-3 bg-[#181818] border border-gray-800 rounded-xl p-3 hover:border-gray-700 cursor-pointer transition"
-        >
-          <div className="w-12 h-12 rounded-lg bg-[#272727] flex items-center justify-center shrink-0">
-            <Music className="w-5 h-5 text-purple-400" />
-          </div>
-          <div className="flex-1 min-w-0">
-            <p className="text-sm font-semibold text-white truncate">{track.title}</p>
-            <p className="text-xs text-gray-400 truncate">
-              {track.artist}
-              {track.album ? ` · ${track.album}` : ''}
-              {track.year ? ` (${track.year})` : ''}
-            </p>
-            {track.video?.title && (
-              <p className="text-[10px] text-gray-500 truncate mt-0.5">
-                in "{track.video.title}"
-              </p>
-            )}
-          </div>
-          {track.video?.id && (
-            <PlaySquare className="w-4 h-4 text-gray-500 shrink-0" />
-          )}
-        </div>
-      ))}
-    </div>
   </div>
 )}           
 
