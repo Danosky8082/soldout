@@ -456,13 +456,20 @@ const commentsWithLikes = comments.map(c => ({
 // ---------- SHORTS FEED ----------
 app.get('/api/shorts', authOptional, async (req, res) => {
   try {
-    const { cursor, limit = 12 } = req.query;
+    const { cursor, limit = 12, sort = 'random' } = req.query;
+
+    const orderBy =
+      sort === 'oldest' ? { createdAt: 'asc' } :
+      sort === 'views'  ? { views: 'desc' } :
+      sort === 'newest' ? { createdAt: 'desc' } :
+      { createdAt: 'desc' }; // default fetch order; shuffle below
+
     const videos = await prisma.video.findMany({
       where: {
         status: 'APPROVED',
         categories: { some: { category: { slug: 'shorts' } } }
       },
-      orderBy: { createdAt: 'desc' },
+      orderBy,
       take: Math.min(Number(limit) || 12, 30),
       ...(cursor ? { skip: 1, cursor: { id: cursor } } : {}),
       include: {
@@ -471,7 +478,19 @@ app.get('/api/shorts', authOptional, async (req, res) => {
         _count: { select: { likes: true, comments: true } }
       }
     });
-    res.json(videos.map(v => ({
+
+    // Shuffle in JS when random requested (cursor pagination + random don't mix well,
+    // so shuffle only the fetched page — same approach as /api/videos)
+    let out = videos;
+    if (sort === 'random') {
+      out = [...videos];
+      for (let i = out.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [out[i], out[j]] = [out[j], out[i]];
+      }
+    }
+
+    res.json(out.map(v => ({
       ...v,
       likedByMe: Array.isArray(v.likes) && v.likes.length > 0
     })));

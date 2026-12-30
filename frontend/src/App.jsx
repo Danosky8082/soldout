@@ -1101,10 +1101,20 @@ const handleSearchInput = (val) => {
     finally { endBar(); }
   };
 
-  const fetchShorts = async () => {
+//   const fetchShorts = async () => {
+//   setShortsLoading(true);
+//   try {
+//     const res = await apiFetch(`/shorts`, { headers: authHeaders() });
+//     const data = await res.json();
+//     setShorts(Array.isArray(data) ? data : []);
+//   } catch (e) { setError('Could not load Shorts: ' + e.message); }
+//   finally { setShortsLoading(false); }
+// };
+
+const fetchShorts = async (sort = 'random') => {
   setShortsLoading(true);
   try {
-    const res = await apiFetch(`/shorts`, { headers: authHeaders() });
+    const res = await apiFetch(`/shorts?sort=${sort}`, { headers: authHeaders() });
     const data = await res.json();
     setShorts(Array.isArray(data) ? data : []);
   } catch (e) { setError('Could not load Shorts: ' + e.message); }
