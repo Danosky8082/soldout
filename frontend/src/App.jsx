@@ -3051,6 +3051,8 @@ const sortedComments = (list) => {
         startId={shortsStartId}
       />
     )}
+  </div>
+)}
 
     
            {page === 'watch' && selectedVideo && (
