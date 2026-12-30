@@ -503,11 +503,8 @@ function ShortsFeed({ shorts, onOpen, onLike, user, requireAuth, onRefresh, star
       <div className="snap-start h-[200px] flex items-center justify-center text-gray-500 text-sm bg-[#0f0f0f]">
         You've reached the end — swipe up to watch again or open Home.
       </div>
-    </div>
-  );
-}
 
-{commentsFor && (
+      {commentsFor && (
         <ShortCommentsPanel
           video={commentsFor}
           user={user}
@@ -518,6 +515,11 @@ function ShortsFeed({ shorts, onOpen, onLike, user, requireAuth, onRefresh, star
           }
         />
       )}
+    </div>
+  );
+}
+
+
   
 
 function ShortCommentsPanel({ video, user, requireAuth, onClose, onCountChange }) {
