@@ -813,40 +813,61 @@ app.post('/api/videos/:id/comments', authRequired, validate(commentSchema), asyn
 app.get('/api/videos/:id/related', async (req, res) => {
   try {
     const { id } = req.params;
+
+    // Look up the shorts category once
+    const shortsCat = await prisma.category.findUnique({ where: { slug: 'shorts' } });
+
     const current = await prisma.video.findUnique({
       where: { id },
-      include: { categories: { select: { categoryId: true } } }
+      include: { categories: { select: { categoryId: true, category: { select: { slug: true } } } } }
     });
     if (!current) return res.status(404).json({ error: 'Video not found' });
 
-    const categoryIds = current.categories.map(c => c.categoryId);
+    const currentIsShort = current.categories.some(c => c.category?.slug === 'shorts');
+    const genreIds = current.categories
+      .filter(c => c.category?.slug !== 'shorts')   // never treat Shorts as a "genre"
+      .map(c => c.categoryId);
+
+    const baseInclude = {
+      _count: { select: { comments: true, likes: true, soundtracks: true } },
+      user: { select: { id: true, name: true, avatarUrl: true } },
+      categories: { include: { category: true } }
+    };
+
+    // Common exclusion: never include Shorts (unless current itself is a Short — then
+    // still exclude Shorts, since Shorts have their own feed; Up Next should be long-form)
+    const notShort = shortsCat
+      ? { NOT: { categories: { some: { categoryId: shortsCat.id } } } }
+      : {};
 
     let related = [];
-    if (categoryIds.length > 0) {
+
+    // 1. Same genre (only for non-Short current videos)
+    if (!currentIsShort && genreIds.length > 0) {
       related = await prisma.video.findMany({
         where: {
           status: 'APPROVED',
           id: { not: id },
-          categories: { some: { categoryId: { in: categoryIds } } }
+          ...notShort,
+          categories: { some: { categoryId: { in: genreIds } } }
         },
         orderBy: [{ views: 'desc' }, { createdAt: 'desc' }],
         take: 12,
-        include: {
-          _count: { select: { comments: true, likes: true, soundtracks: true } },
-          categories: { include: { category: true } }
-        }
+        include: baseInclude
       });
     }
 
+    // 2. Fallback fill — still excludes Shorts
     if (related.length < 6) {
       const fill = await prisma.video.findMany({
-        where: { status: 'APPROVED', id: { notIn: [id, ...related.map(v => v.id)] } },
+        where: {
+          status: 'APPROVED',
+          id: { notIn: [id, ...related.map(v => v.id)] },
+          ...notShort
+        },
         orderBy: [{ views: 'desc' }, { createdAt: 'desc' }],
         take: 12 - related.length,
-        include: {
-          _count: { select: { comments: true, likes: true, soundtracks: true } },
-          categories: { include: { category: true } }
-        }
+        include: baseInclude
       });
       related = [...related, ...fill];
     }

@@ -712,6 +712,7 @@ const [followingFeedLoading, setFollowingFeedLoading] = useState(false);
     const [shortsLoading, setShortsLoading] = useState(false);
   
   const [newTrivia, setNewTrivia] = useState({ question: '', options: ['', '', '', ''], answerIndex: 0 });
+  const [triviaResult, setTriviaResult] = useState({}); // { [triviaId]: { choice, correct } }
 
   const [newTrack, setNewTrack] = useState({ title: '', artist: '', album: '', year: '', audioUrl: '', coverUrl: '', spotifyUrl: '', youtubeUrl: '' });
 
@@ -720,7 +721,7 @@ const [followingFeedLoading, setFollowingFeedLoading] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState(null);
   const [searchTab, setSearchTab] = useState('videos');
-  const [sortBy, setSortBy] = useState('newest');
+  const [sortBy, setSortBy] = useState('random');
   const [selectedCategoryIds, setSelectedCategoryIds] = useState([]);
   const [related, setRelated] = useState([]);
   const [continueWatching, setContinueWatching] = useState([]);
@@ -785,6 +786,7 @@ const [postCommentText, setPostCommentText] = useState('');
 const [postReplyTo, setPostReplyTo] = useState(null);
 const [postReplyText, setPostReplyText] = useState('');
 const [reactionPickerPost, setReactionPickerPost] = useState(null);
+const [showCommentEmoji, setShowCommentEmoji] = useState(false);
 
 const [liveStreams, setLiveStreams] = useState([]);
 const [liveForm, setLiveForm] = useState({ title: '' });
@@ -1353,7 +1355,7 @@ if (window.location.pathname.startsWith('/u/')) {
   }
     
     fetchCategories();
-    fetchVideosFiltered('all', 'newest');
+    fetchVideosFiltered('all', 'random');
     fetchShorts();
     fetchCoins();
     
@@ -2014,20 +2016,20 @@ const sortedComments = (list) => {
 };
 
   const voteTrivia = async (triviaId, idx) => {
-    if (!requireAuth('vote on trivia')) return;
-    beginBar();
-    try {
-      const res = await apiFetch(`/trivia/${triviaId}/vote`, {
-  method: 'POST',
-  headers: { 'Content-Type': 'application/json', ...authHeaders() },
-  body: JSON.stringify({ choice: idx })
-});
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error);
-      setTriviaAnswer({ ...triviaAnswer, [triviaId]: idx });
-    } catch (e) { setError(e.message); }
-    finally { endBar(); }
-  };
+  if (!requireAuth('vote on trivia')) return;
+  beginBar();
+  try {
+    const res = await apiFetch(`/trivia/${triviaId}/vote`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...authHeaders() },
+      body: JSON.stringify({ choice: idx })
+    });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.error);
+    setTriviaResult(prev => ({ ...prev, [triviaId]: { choice: idx, correct: json.correct } }));
+  } catch (e) { setError(e.message); }
+  finally { endBar(); }
+};
 
   const submitTrivia = async (e) => {
     e.preventDefault();
@@ -4467,15 +4469,41 @@ const sortedComments = (list) => {
             ))}
             {postComments.length === 0 && <p className="text-gray-400 text-sm">No comments yet.</p>}
           </div>
-          <form onSubmit={(e) => addPostComment(e, null)} className="p-3 border-t border-gray-800 flex gap-2">
-            <input
-              value={postCommentText}
-              onChange={(e) => setPostCommentText(e.target.value)}
-              placeholder="Add comment..."
-              className="flex-1 bg-[#121212] border border-gray-800 rounded-full px-4 py-2 text-sm text-gray-100 focus:outline-none focus:border-red-600"
-            />
-            <button type="submit" className="bg-red-600 hover:bg-red-700 text-white px-4 rounded-full text-sm font-semibold">Post</button>
-          </form>
+          <form onSubmit={(e) => postComment(e, null)} className="flex gap-2 mb-6 items-center">
+  <div className="relative flex-1 min-w-0">
+    <input
+      value={commentText}
+      onChange={(e) => setCommentText(e.target.value)}
+      placeholder={user ? 'Add a public comment...' : 'Sign in to comment...'}
+      className="w-full bg-[#121212] border border-gray-800 rounded-full px-4 py-2.5 pr-11 text-sm text-gray-100 focus:outline-none focus:border-red-600 focus:ring-2 focus:ring-red-600/20 transition"
+      disabled={!user || commentBusy}
+    />
+    <button
+      type="button"
+      onClick={() => setShowCommentEmoji(s => !s)}
+      disabled={!user || commentBusy}
+      className="absolute right-2 top-1/2 -translate-y-1/2 text-lg hover:scale-110 transition disabled:opacity-40"
+      title="Add emoji"
+    >
+      😊
+    </button>
+
+    {showCommentEmoji && (
+      <EmojiPicker
+        onPick={(emoji) => setCommentText(t => t + emoji)}
+        onClose={() => setShowCommentEmoji(false)}
+      />
+    )}
+  </div>
+
+  <button
+    type="submit"
+    disabled={!user || commentBusy || !commentText.trim()}
+    className="bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white px-5 py-2.5 rounded-full flex items-center gap-1.5 text-sm font-semibold transition shadow-lg shadow-red-900/30"
+  >
+    <Send className="w-4 h-4" /> Post
+  </button>
+</form>
         </div>
       </div>
     )}
