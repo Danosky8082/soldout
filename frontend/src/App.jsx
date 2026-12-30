@@ -71,6 +71,13 @@ function formatTime(sec) {
   return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
 }
 
+function isShortVideo(v) {
+  return (v.categories || []).some(c => {
+    const slug = c.category?.slug ?? c.slug;
+    return slug === 'shorts';
+  });
+}
+
 // Probe video file: get duration + capture a thumbnail frame
 function probeVideoFile(file) {
   return new Promise((resolve, reject) => {
@@ -319,12 +326,15 @@ function VideoCard({ video, onOpen, compact = false }) {
   );
 }
 
-function ShortsFeed({ shorts, onOpen, onLike, user, requireAuth, onRefresh }) {
+function ShortsFeed({ shorts, onOpen, onLike, user, requireAuth, onRefresh, startId }) {
   const containerRef = useRef(null);
   const videoRefs = useRef({});
-  const [activeId, setActiveId] = useState(shorts[0]?.id || null);
+  const [activeId, setActiveId] = useState(startId || shorts[0]?.id || null);
   const [muted, setMuted] = useState(true);
   const [liking, setLiking] = useState(false);
+
+  const [commentsFor, setCommentsFor] = useState(null);  // the short object
+  const [counts, setCounts] = useState({});              // local overrides for comment counts
 
   // Track which short is visible using IntersectionObserver
   useEffect(() => {
@@ -344,6 +354,17 @@ function ShortsFeed({ shorts, onOpen, onLike, user, requireAuth, onRefresh }) {
     containerRef.current?.querySelectorAll('[data-short-id]').forEach(el => obs.observe(el));
     return () => obs.disconnect();
   }, [shorts]);
+
+  // NEW: jump to startId once shorts are present
+  useEffect(() => {
+    if (!startId || !shorts.length) return;
+    const el = containerRef.current?.querySelector(`[data-short-id="${startId}"]`);
+    if (el) {
+      // 'auto' (no smooth) so it lands instantly; change to 'smooth' if you want animation
+      el.scrollIntoView({ behavior: 'auto', block: 'start' });
+      setActiveId(startId);
+    }
+  }, [startId, shorts]);
 
   
 
@@ -438,14 +459,16 @@ function ShortsFeed({ shorts, onOpen, onLike, user, requireAuth, onRefresh }) {
               </button>
 
               <button
-                onClick={(e) => { e.stopPropagation(); onOpen(v.id); }}
-                className="flex flex-col items-center gap-1 text-white"
-              >
-                <div className="p-2.5 rounded-full bg-black/60 backdrop-blur">
-                  <MessageSquare className="w-5 h-5" />
-                </div>
-                <span className="text-xs font-semibold">{v._count?.comments || 0}</span>
-              </button>
+  onClick={(e) => { e.stopPropagation(); setCommentsFor(v); }}
+  className="flex flex-col items-center gap-1 text-white"
+>
+  <div className="p-2.5 rounded-full bg-black/60 backdrop-blur">
+    <MessageSquare className="w-5 h-5" />
+  </div>
+  <span className="text-xs font-semibold">
+    {counts[v.id] ?? v._count?.comments ?? 0}
+  </span>
+</button>
 
               <button
                 onClick={(e) => {
@@ -482,6 +505,237 @@ function ShortsFeed({ shorts, onOpen, onLike, user, requireAuth, onRefresh }) {
         You've reached the end — swipe up to watch again or open Home.
       </div>
     </div>
+  );
+}
+
+function ShortCommentsPanel({ video, user, requireAuth, onClose, onCountChange }) {
+  const [comments, setComments] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [replyTo, setReplyTo] = useState(null);
+  const [replyText, setReplyText] = useState('');
+  const [showEmoji, setShowEmoji] = useState(false);
+
+  // Fetch comments when the panel opens / video changes
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      setLoading(true);
+      try {
+        // Reuse the single-video endpoint — it returns comments already
+        const res = await apiFetch(`/videos/${video.id}?meta=1`, { headers: authHeaders() });
+        const data = await res.json();
+        if (cancelled) return;
+        if (res.ok) {
+          const tree = buildCommentTree(data.comments || []);
+          setComments(tree);
+        }
+      } catch {}
+      finally { if (!cancelled) setLoading(false); }
+    })();
+    return () => { cancelled = true; };
+  }, [video.id]);
+
+  const postComment = async (e, parentId = null) => {
+    e.preventDefault();
+    if (!requireAuth('comment')) return;
+    const body = parentId ? replyText : text;
+    if (!body.trim()) return;
+    setBusy(true);
+    try {
+      const res = await apiFetch(`/videos/${video.id}/comments`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
+        body: JSON.stringify({ text: body, parentId })
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Comment failed');
+
+      const newComment = {
+        ...json,
+        user: { id: user.id, name: user.name, avatarUrl: user.avatarUrl },
+        replies: []
+      };
+
+      setComments(prev => {
+        if (!parentId) return [newComment, ...prev];
+        const insert = (nodes) => nodes.map(n => {
+          if (n.id === parentId) return { ...n, replies: [...(n.replies || []), newComment] };
+          if (n.replies?.length) return { ...n, replies: insert(n.replies) };
+          return n;
+        });
+        return insert(prev);
+      });
+
+      onCountChange?.(video.id, +1);
+      if (parentId) { setReplyText(''); setReplyTo(null); }
+      else setText('');
+    } catch (e) { /* surface via a toast if you have one */ }
+    finally { setBusy(false); }
+  };
+
+  const likeComment = async (commentId) => {
+    if (!requireAuth('like comments')) return;
+    try {
+      const res = await apiFetch(`/comments/${commentId}/like`, {
+        method: 'POST', headers: authHeaders()
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error);
+      const updateTree = (nodes) => nodes.map(n => {
+        if (n.id === commentId) {
+          return {
+            ...n,
+            likedByMe: json.liked,
+            _count: { ...n._count, likes: (n._count?.likes || 0) + (json.liked ? 1 : -1) }
+          };
+        }
+        if (n.replies?.length) return { ...n, replies: updateTree(n.replies) };
+        return n;
+      });
+      setComments(updateTree);
+    } catch {}
+  };
+
+  return (
+    <>
+      {/* backdrop */}
+      <div
+        className="fixed inset-0 z-[80] bg-black/60"
+        onClick={onClose}
+      />
+
+      {/* bottom sheet */}
+      <div
+        className="fixed left-0 right-0 bottom-0 z-[81] bg-[#181818] border-t border-gray-800 rounded-t-2xl max-h-[75vh] flex flex-col sm:max-w-[500px] sm:mx-auto"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between px-4 py-3 border-b border-gray-800">
+          <span className="text-sm font-bold text-white">
+            {video._count?.comments ?? comments.length} comments
+          </span>
+          <button onClick={onClose} className="text-gray-400 hover:text-white p-1">
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        <div className="flex-1 overflow-y-auto custom-scroll category-scroll px-4 py-3 space-y-4">
+          {loading ? (
+            <div className="flex items-center gap-2 text-gray-400 text-sm py-6">
+              <Loader2 className="w-4 h-4 animate-spin" /> Loading comments...
+            </div>
+          ) : comments.length === 0 ? (
+            <p className="text-gray-500 text-sm py-8 text-center">No comments yet. Be the first!</p>
+          ) : (
+            comments.map(c => (
+              <div key={c.id} className="flex gap-2">
+                <Avatar name={c.user?.name || c.author || 'U'} url={c.user?.avatarUrl} size={32} />
+                <div className="flex-1 min-w-0">
+                  <p className="text-xs text-gray-400">
+                    <span className="font-semibold text-gray-200">@{c.user?.name || c.author}</span>
+                    {' · '}
+                    {new Date(c.createdAt).toLocaleDateString()}
+                  </p>
+                  <p className="text-sm text-gray-100 break-words whitespace-pre-wrap">{c.text}</p>
+
+                  <div className="flex items-center gap-3 mt-1.5 text-xs text-gray-500">
+                    <button
+                      onClick={() => likeComment(c.id)}
+                      className={`flex items-center gap-1 hover:text-gray-300 ${c.likedByMe ? 'text-red-500' : ''}`}
+                    >
+                      <ThumbsUp className="w-3 h-3" /> {c._count?.likes || 0}
+                    </button>
+                    {user && (
+                      <button
+                        onClick={() => { setReplyTo(c.id); setReplyText(''); }}
+                        className="hover:text-gray-300"
+                      >
+                        Reply
+                      </button>
+                    )}
+                  </div>
+
+                  {replyTo === c.id && (
+                    <form onSubmit={(e) => postComment(e, c.id)} className="flex gap-2 mt-2">
+                      <input
+                        autoFocus
+                        value={replyText}
+                        onChange={(e) => setReplyText(e.target.value)}
+                        placeholder="Reply..."
+                        className="flex-1 min-w-0 bg-[#121212] border border-gray-800 rounded-full px-3 py-1.5 text-xs text-gray-100 focus:outline-none focus:border-red-600"
+                      />
+                      <button
+                        type="submit"
+                        disabled={busy || !replyText.trim()}
+                        className="bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white px-3 py-1.5 rounded-full text-xs font-semibold"
+                      >
+                        Send
+                      </button>
+                    </form>
+                  )}
+
+                  {/* nested replies */}
+                  {c.replies?.length > 0 && (
+                    <div className="mt-2 pl-3 border-l border-gray-800 space-y-2">
+                      {c.replies.map(r => (
+                        <div key={r.id} className="flex gap-2">
+                          <Avatar name={r.user?.name || r.author || 'U'} url={r.user?.avatarUrl} size={24} />
+                          <div className="min-w-0">
+                            <p className="text-[11px] text-gray-400">
+                              <span className="font-semibold text-gray-200">@{r.user?.name || r.author}</span>
+                            </p>
+                            <p className="text-xs text-gray-100 break-words whitespace-pre-wrap">{r.text}</p>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+
+        {/* composer */}
+        <form
+          onSubmit={(e) => postComment(e, null)}
+          className="border-t border-gray-800 px-3 py-2.5 flex gap-2 items-center relative"
+        >
+          <div className="relative flex-1 min-w-0">
+            <input
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              placeholder={user ? 'Add a comment...' : 'Sign in to comment...'}
+              disabled={!user || busy}
+              className="w-full bg-[#121212] border border-gray-800 rounded-full px-4 py-2 pr-10 text-sm text-gray-100 focus:outline-none focus:border-red-600"
+            />
+            <button
+              type="button"
+              onClick={() => setShowEmoji(s => !s)}
+              disabled={!user}
+              className="absolute right-2 top-1/2 -translate-y-1/2 text-lg disabled:opacity-40"
+              title="Add emoji"
+            >
+              😊
+            </button>
+            {showEmoji && (
+              <EmojiPicker
+                onPick={(emoji) => setText(t => t + emoji)}
+                onClose={() => setShowEmoji(false)}
+              />
+            )}
+          </div>
+          <button
+            type="submit"
+            disabled={!user || busy || !text.trim()}
+            className="bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white px-4 py-2 rounded-full text-sm font-semibold flex items-center gap-1"
+          >
+            <Send className="w-4 h-4" />
+          </button>
+        </form>
+      </div>
+    </>
   );
 }
 
@@ -710,6 +964,7 @@ const [followingFeedLoading, setFollowingFeedLoading] = useState(false);
     const [editingVideo, setEditingVideo] = useState(null); // { id, title, description, synopsis, categoryIds }  
     const [shorts, setShorts] = useState([]);
     const [shortsLoading, setShortsLoading] = useState(false);
+    const [shortsStartId, setShortsStartId] = useState(null);
   
   const [newTrivia, setNewTrivia] = useState({ question: '', options: ['', '', '', ''], answerIndex: 0 });
   const [triviaResult, setTriviaResult] = useState({}); // { [triviaId]: { choice, correct } }
@@ -1307,6 +1562,13 @@ setViewedIds(prev => new Set(prev).add(id));
     setError('');
   } catch (e) { setError('Could not load video: ' + e.message); }
   finally { endBar(); }
+};
+
+const openShort = async (id) => {
+  // ensure the feed is loaded before navigating
+  if (!shorts.length) await fetchShorts();
+  setShortsStartId(id);
+  goTo('shorts');
 };
 
   useEffect(() => {
@@ -2671,7 +2933,7 @@ const sortedComments = (list) => {
     {/* Shorts rail */}
     <ShortsRail
       shorts={shorts}
-      onOpen={(id) => fetchSingleVideo(id)}
+      onOpen={openShort}
       onOpenFeed={() => { goTo('shorts'); if (!shorts.length) fetchShorts(); }}
     />
 
@@ -2773,8 +3035,21 @@ const sortedComments = (list) => {
         user={user}
         requireAuth={requireAuth}
         onRefresh={fetchShorts}
+        startId={shortsStartId}
       />
     )}
+
+    {commentsFor && (
+  <ShortCommentsPanel
+    video={commentsFor}
+    user={user}
+    requireAuth={requireAuth}
+    onClose={() => setCommentsFor(null)}
+    onCountChange={(id, delta) =>
+      setCounts(prev => ({ ...prev, [id]: (prev[id] ?? commentsFor._count?.comments ?? 0) + delta }))
+    }
+  />
+)}
   </div>
 )}
 
@@ -4016,7 +4291,11 @@ const sortedComments = (list) => {
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
             {publicProfile.videos.map(v => (
-              <VideoCard key={v.id} video={v} onOpen={fetchSingleVideo} />
+              <VideoCard
+  key={v.id}
+  video={v}
+  onOpen={isShortVideo(v) ? openShort : fetchSingleVideo}
+/>
             ))}
           </div>
         )}
@@ -5578,6 +5857,10 @@ function AdminAnalytics() {
     })();
 
   }, []);
+
+  useEffect(() => {
+  if (page !== 'shorts') setShortsStartId(null);
+}, [page]);
 
   if (err) return <p className="text-red-400 text-sm">{err}</p>;
   if (!data) return <div className="flex items-center gap-2 text-gray-400 text-sm"><Loader2 className="w-4 h-4 animate-spin" /> Loading analytics...</div>;

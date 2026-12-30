@@ -371,8 +371,11 @@ app.get('/api/videos', async (req, res) => {
 
 app.get('/api/videos/:id', authOptional, async (req, res) => {
   try {
+
+    const skipView = req.query.meta === '1' || !!req.headers['x-viewed'];
+    const isNewView = !skipView;
     const seenKey = `seen_${req.params.id}`;
-    const isNewView = !req.headers['x-viewed'];
+    //const isNewView = !req.headers['x-viewed'];
 
     const video = await prisma.video.findUnique({
       where: { id: req.params.id },
@@ -814,19 +817,27 @@ app.get('/api/videos/:id/related', async (req, res) => {
   try {
     const { id } = req.params;
 
-    // Look up the shorts category once
     const shortsCat = await prisma.category.findUnique({ where: { slug: 'shorts' } });
+    const shortsId = shortsCat?.id || null;
 
     const current = await prisma.video.findUnique({
       where: { id },
-      include: { categories: { select: { categoryId: true, category: { select: { slug: true } } } } }
+      include: {
+        categories: {
+          select: { categoryId: true, order: true, category: { select: { slug: true, name: true } } }
+        }
+      }
     });
     if (!current) return res.status(404).json({ error: 'Video not found' });
 
-    const currentIsShort = current.categories.some(c => c.category?.slug === 'shorts');
+    const currentIsShort = current.categories.some(c => c.category.slug === 'shorts');
+
+    // Genres of the current video, primary first, Shorts excluded
     const genreIds = current.categories
-      .filter(c => c.category?.slug !== 'shorts')   // never treat Shorts as a "genre"
+      .filter(c => c.category.slug !== 'shorts')
+      .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
       .map(c => c.categoryId);
+    const primaryGenreId = genreIds[0] || null;
 
     const baseInclude = {
       _count: { select: { comments: true, likes: true, soundtracks: true } },
@@ -834,36 +845,72 @@ app.get('/api/videos/:id/related', async (req, res) => {
       categories: { include: { category: true } }
     };
 
-    // Common exclusion: never include Shorts (unless current itself is a Short — then
-    // still exclude Shorts, since Shorts have their own feed; Up Next should be long-form)
-    const notShort = shortsCat
-      ? { NOT: { categories: { some: { categoryId: shortsCat.id } } } }
+    const notShortWhere = shortsId
+      ? { NOT: { categories: { some: { categoryId: shortsId } } } }
       : {};
 
-    let related = [];
-
-    // 1. Same genre (only for non-Short current videos)
-    if (!currentIsShort && genreIds.length > 0) {
-      related = await prisma.video.findMany({
-        where: {
-          status: 'APPROVED',
-          id: { not: id },
-          ...notShort,
-          categories: { some: { categoryId: { in: genreIds } } }
-        },
+    // Shorts never appear in Up Next (they have their own feed)
+    if (currentIsShort) {
+      const fill = await prisma.video.findMany({
+        where: { status: 'APPROVED', id: { not: id }, ...notShortWhere },
         orderBy: [{ views: 'desc' }, { createdAt: 'desc' }],
         take: 12,
         include: baseInclude
       });
+      return res.json(fill);
     }
 
-    // 2. Fallback fill — still excludes Shorts
+    // Candidate pool: any shared genre
+    let candidates = [];
+    if (genreIds.length > 0) {
+      candidates = await prisma.video.findMany({
+        where: {
+          status: 'APPROVED',
+          id: { not: id },
+          ...notShortWhere,
+          categories: { some: { categoryId: { in: genreIds } } }
+        },
+        take: 60,                                   // pool before scoring
+        orderBy: [{ views: 'desc' }, { createdAt: 'desc' }],
+        include: {
+          ...baseInclude,
+          categories: { select: { categoryId: true, order: true, category: true } }
+        }
+      });
+    }
+
+    // Score: overlap count > primary-genre match > views > recency
+    const scored = candidates.map(v => {
+      const vCatIds = v.categories.map(c => c.categoryId);
+      const overlap = vCatIds.filter(cid => genreIds.includes(cid)).length;
+      const sharesPrimary = primaryGenreId && vCatIds.includes(primaryGenreId) ? 1 : 0;
+      const primaryOrder = v.categories.find(c => c.categoryId === primaryGenreId)?.order ?? 99;
+
+      return {
+        v,
+        overlap,
+        sharesPrimary,
+        primaryOrder,
+        views: v.views || 0,
+        created: new Date(v.createdAt).getTime()
+      };
+    }).sort((a, b) =>
+      b.overlap - a.overlap ||                 // most shared genres first
+      b.sharesPrimary - a.sharesPrimary ||     // then primary-genre match
+      a.primaryOrder - b.primaryOrder ||       // then matches on the *same* slot
+      b.views - a.views ||                     // then popularity
+      b.created - a.created                    // then freshness
+    );
+
+    let related = scored.slice(0, 12).map(s => s.v);
+
+    // Fill with general popular long-form if we have < 6
     if (related.length < 6) {
       const fill = await prisma.video.findMany({
         where: {
           status: 'APPROVED',
           id: { notIn: [id, ...related.map(v => v.id)] },
-          ...notShort
+          ...notShortWhere
         },
         orderBy: [{ views: 'desc' }, { createdAt: 'desc' }],
         take: 12 - related.length,
