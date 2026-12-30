@@ -346,7 +346,7 @@ app.get('/api/videos', async (req, res) => {
       where,
       orderBy,
       take: Math.min(Number(limit) || 24, 60),
-      ...(cursor ? { skip: 1, cursor: { id: cursor } } : {}),
+      ...(cursor ? { skip: 1, cursor: { id: cursor } } : { skip: Number(offset) || 0 }),
       include: {
         _count: { select: { comments: true, likes: true, soundtracks: true } },
         user: { select: { id: true, name: true, avatarUrl: true } },

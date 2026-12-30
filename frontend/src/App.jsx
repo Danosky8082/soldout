@@ -222,12 +222,15 @@ function VideoCard({ video, onOpen, compact = false }) {
 
   const handleEnter = () => {
     setHovering(true);
+    // video mounts this render; play on next tick
+  requestAnimationFrame(() => {
     const v = videoRef.current;
     if (!v) return;
     v.muted = true; setMuted(true);
     try { v.currentTime = 0; } catch {}
     v.play().catch(() => {});
-  };
+    });
+};
   const handleLeave = () => {
     setHovering(false);
     const v = videoRef.current;
@@ -254,9 +257,10 @@ function VideoCard({ video, onOpen, compact = false }) {
         )}
 
         <img
-          src={video.thumbnailUrl}
-          alt={video.title}
-          onLoad={() => setImgLoaded(true)}
+           src={video.thumbnailUrl}
+  alt={video.title}
+  loading="lazy"
+  onLoad={() => setImgLoaded(true)}
           className={`absolute inset-0 w-full h-full object-cover thumb-zoom transition-opacity duration-500 ${imgLoaded ? 'opacity-100' : 'opacity-0'} ${hovering ? 'opacity-0' : 'opacity-100'}`}
         />
 
@@ -794,27 +798,35 @@ function ShortsRailCard({ video, onOpen }) {
   const [hovering, setHovering] = useState(false);
   const [muted, setMuted] = useState(true);
 
-  const handleEnter = () => {
-    setHovering(true);
+ const handleEnter = () => {
+  setHovering(true);
+  requestAnimationFrame(() => {
     const v = videoRef.current;
     if (!v) return;
-    v.muted = true; setMuted(true);
+    v.muted = true;
+    setMuted(true);
     try { v.currentTime = 0; } catch {}
     v.play().catch(() => {});
-  };
-  const handleLeave = () => {
-    setHovering(false);
-    const v = videoRef.current;
-    if (v) { v.pause(); try { v.currentTime = 0; } catch {} }
-  };
-  const toggleSound = (e) => {
-    e.stopPropagation();
-    const v = videoRef.current;
-    if (!v) return;
-    v.muted = !v.muted; setMuted(v.muted);
-    if (v.paused) v.play().catch(() => {});
-  };
+  });
+};
 
+const handleLeave = () => {
+  setHovering(false);
+  const v = videoRef.current;
+  if (v) {
+    v.pause();
+    try { v.currentTime = 0; } catch {}
+  }
+};
+
+const toggleSound = (e) => {
+  e.stopPropagation();
+  const v = videoRef.current;
+  if (!v) return;
+  v.muted = !v.muted;
+  setMuted(v.muted);
+  if (v.paused) v.play().catch(() => {});
+};
   return (
     <div
       onClick={() => onOpen(video.id)}
@@ -825,7 +837,8 @@ function ShortsRailCard({ video, onOpen }) {
       <div className="relative rounded-2xl overflow-hidden bg-black aspect-[9/16] shadow-lg shorts-glow">
         <img
           src={video.thumbnailUrl}
-          alt={video.title}
+  alt={video.title}
+  loading="lazy"
           className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-300 ${hovering ? 'opacity-0' : 'opacity-100'}`}
         />
         <video
@@ -979,6 +992,11 @@ const [followingFeedLoading, setFollowingFeedLoading] = useState(false);
     const [shorts, setShorts] = useState([]);
     const [shortsLoading, setShortsLoading] = useState(false);
     const [shortsStartId, setShortsStartId] = useState(null);
+
+  const [videosOffset, setVideosOffset] = useState(0);
+  const [hasMoreVideos, setHasMoreVideos] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const sentinelRef = useRef(null);
   
   const [newTrivia, setNewTrivia] = useState({ question: '', options: ['', '', '', ''], answerIndex: 0 });
   const [triviaResult, setTriviaResult] = useState({}); // { [triviaId]: { choice, correct } }
@@ -1145,17 +1163,35 @@ const fetchShorts = async (sort = 'random') => {
   } catch {}
 };
 
-const fetchVideosFiltered = async (cat = activeCategory, sort = sortBy) => {
-  beginBar();
+const fetchVideosFiltered = async (cat = activeCategory, sort = sortBy, append = false) => {
+  if (!append) beginBar();
   try {
     const params = new URLSearchParams();
     if (cat && cat !== 'all') params.set('category', cat);
     if (sort) params.set('sort', sort);
+    params.set('limit', '24');
+    if (append) params.set('offset', String(videosOffset));
     const res = await fetch(`${API}/videos?${params.toString()}`);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    setVideos(await res.json());
+    const data = await res.json();
+    if (append) {
+      setVideos(prev => [...prev, ...data]);
+      setVideosOffset(o => o + data.length);
+      setHasMoreVideos(data.length === 24);
+    } else {
+      setVideos(data);
+      setVideosOffset(data.length);
+      setHasMoreVideos(data.length === 24);
+    }
   } catch (e) { setError('Could not load videos: ' + e.message); }
-  finally { endBar(); }
+  finally { if (!append) endBar(); }
+};
+
+  const loadMoreVideos = async () => {
+  if (loadingMore || !hasMoreVideos) return;
+  setLoadingMore(true);
+  await fetchVideosFiltered(activeCategory, sortBy, true);
+  setLoadingMore(false);
 };
 
 const fetchRelated = async (videoId) => {
@@ -1639,6 +1675,13 @@ if (window.location.pathname.startsWith('/u/')) {
     fetchPublicPlaylist(plId);
     return;
   }
+
+  // Handle shared video link: ?v=<videoId>
+const sharedV = new URLSearchParams(window.location.search).get('v');
+if (sharedV) {
+  fetchSingleVideo(sharedV);
+  return;
+}
     
     fetchCategories();
     fetchVideosFiltered('all', 'random');
@@ -1657,6 +1700,19 @@ apiFetch(`/me/notifications`, { headers: authHeaders() })
   .then(r => r.json())
   .then(d => { setNotifications(d.notifications || []); setUnreadCount(d.unread || 0); })
   .catch(() => {});
+
+   // Validate the session — if refresh also fails, clear it
+  apiFetch(`/me/coins`, { headers: authHeaders() })
+    .then(r => {
+      if (r.status === 401) {
+        localStorage.removeItem('soldout_token');
+        localStorage.removeItem('soldout_refresh');
+        localStorage.removeItem('soldout_user');
+        setUser(null);
+      }
+    })
+    .catch(() => {});
+
   }
 
   //   // Proactive token refresh every 12 minutes
@@ -3038,9 +3094,21 @@ const sortedComments = (list) => {
         action={user ? { label: 'Upload a video', onClick: () => goTo('upload') } : undefined}
       />
     ) : (
+    
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
         {videos.map(v => <VideoCard key={v.id} video={v} onOpen={fetchSingleVideo} />)}
       </div>
+    )}
+
+    {/* Infinite-scroll sentinel — must be inside the Home fragment */}
+    <div ref={sentinelRef} className="h-8" />
+    {loadingMore && (
+      <div className="flex items-center justify-center py-4">
+        <Loader2 className="w-5 h-5 text-red-500 animate-spin" />
+      </div>
+    )}
+    {!hasMoreVideos && videos.length > 0 && (
+      <p className="text-center text-xs text-gray-500 py-4">You've reached the end</p>
     )}
   </>
 )}
@@ -3452,6 +3520,80 @@ const sortedComments = (list) => {
       Search results for "{searchQuery}"
     </h1>
 
+    {/* Search filters */}
+<div className="flex flex-wrap items-center gap-2 mb-5">
+  <select
+    value={searchFilters.category}
+    onChange={(e) => {
+      const next = { ...searchFilters, category: e.target.value };
+      setSearchFilters(next);
+      runSearch(searchQuery, { filters: next });
+    }}
+    className="bg-[#1a1a1a] border border-gray-800 rounded-full px-3 py-1.5 text-xs text-gray-300"
+  >
+    <option value="">All categories</option>
+    {categories.filter(c => c.slug !== 'shorts').map(c => (
+      <option key={c.id} value={c.slug}>{c.name}</option>
+    ))}
+  </select>
+
+  <select
+    value={searchFilters.dateRange}
+    onChange={(e) => {
+      const next = { ...searchFilters, dateRange: e.target.value };
+      setSearchFilters(next);
+      runSearch(searchQuery, { filters: next });
+    }}
+    className="bg-[#1a1a1a] border border-gray-800 rounded-full px-3 py-1.5 text-xs text-gray-300"
+  >
+    <option value="all">Any time</option>
+    <option value="day">Today</option>
+    <option value="week">This week</option>
+    <option value="month">This month</option>
+    <option value="year">This year</option>
+  </select>
+
+  <select
+    value={searchFilters.sort}
+    onChange={(e) => {
+      const next = { ...searchFilters, sort: e.target.value };
+      setSearchFilters(next);
+      runSearch(searchQuery, { filters: next });
+    }}
+    className="bg-[#1a1a1a] border border-gray-800 rounded-full px-3 py-1.5 text-xs text-gray-300"
+  >
+    <option value="relevance">Relevance</option>
+    <option value="newest">Newest</option>
+    <option value="views">Most viewed</option>
+    <option value="likes">Most liked</option>
+  </select>
+
+  <select
+    value={searchFilters.durationMax}
+    onChange={(e) => {
+      const next = { ...searchFilters, durationMax: e.target.value };
+      setSearchFilters(next);
+      runSearch(searchQuery, { filters: next });
+    }}
+    className="bg-[#1a1a1a] border border-gray-800 rounded-full px-3 py-1.5 text-xs text-gray-300"
+  >
+    <option value="">Any length</option>
+    <option value="60">Under 1 min</option>
+    <option value="300">Under 5 min</option>
+    <option value="1200">Under 20 min</option>
+    <option value="3600">Under 1 hour</option>
+  </select>
+
+  <input
+    type="number"
+    placeholder="Min views"
+    value={searchFilters.minViews}
+    onChange={(e) => setSearchFilters({ ...searchFilters, minViews: e.target.value })}
+    onKeyDown={(e) => { if (e.key === 'Enter') runSearch(searchQuery, { filters: searchFilters }); }}
+    className="w-28 bg-[#1a1a1a] border border-gray-800 rounded-full px-3 py-1.5 text-xs text-gray-300"
+  />
+</div>
+
     {/* Recent searches */}
     {recentSearches.length > 0 && (
       <div className="flex items-center gap-2 mb-4 flex-wrap">
@@ -3551,6 +3693,25 @@ const sortedComments = (list) => {
       ))}
     </div>
 
+    <div className="flex gap-2 mb-4">
+  <button
+    onClick={() => setSearchTab('videos')}
+    className={`px-4 py-1.5 rounded-full text-xs font-semibold ${
+      searchTab === 'videos' ? 'bg-white text-black' : 'bg-[#181818] border border-gray-800 text-gray-300'
+    }`}
+  >
+    Videos ({searchResults?.videos?.length || 0})
+  </button>
+  <button
+    onClick={() => setSearchTab('soundtracks')}
+    className={`px-4 py-1.5 rounded-full text-xs font-semibold ${
+      searchTab === 'soundtracks' ? 'bg-white text-black' : 'bg-[#181818] border border-gray-800 text-gray-300'
+    }`}
+  >
+    Soundtracks ({searchResults?.soundtracks?.length || 0})
+  </button>
+</div>
+
     {searchTab === 'videos' && (
       searchResults.videos.length === 0 ? (
         <p className="text-gray-400">No videos match "{searchQuery}".</p>
@@ -3602,6 +3763,45 @@ const sortedComments = (list) => {
     )}
   </div>
 )}
+
+ {searchResults?.soundtracks?.length > 0 && (
+  <div className="mt-10">
+    <div className="flex items-center gap-2 mb-3">
+      <Music className="w-5 h-5 text-purple-400" />
+      <h3 className="font-bold text-white">Soundtracks</h3>
+      <span className="text-xs text-gray-500">({searchResults.soundtracks.length})</span>
+    </div>
+    <div className="space-y-2">
+      {searchResults.soundtracks.map(track => (
+        <div
+          key={track.id}
+          onClick={() => track.video?.id && fetchSingleVideo(track.video.id)}
+          className="flex items-center gap-3 bg-[#181818] border border-gray-800 rounded-xl p-3 hover:border-gray-700 cursor-pointer transition"
+        >
+          <div className="w-12 h-12 rounded-lg bg-[#272727] flex items-center justify-center shrink-0">
+            <Music className="w-5 h-5 text-purple-400" />
+          </div>
+          <div className="flex-1 min-w-0">
+            <p className="text-sm font-semibold text-white truncate">{track.title}</p>
+            <p className="text-xs text-gray-400 truncate">
+              {track.artist}
+              {track.album ? ` · ${track.album}` : ''}
+              {track.year ? ` (${track.year})` : ''}
+            </p>
+            {track.video?.title && (
+              <p className="text-[10px] text-gray-500 truncate mt-0.5">
+                in "{track.video.title}"
+              </p>
+            )}
+          </div>
+          {track.video?.id && (
+            <PlaySquare className="w-4 h-4 text-gray-500 shrink-0" />
+          )}
+        </div>
+      ))}
+    </div>
+  </div>
+)}           
 
 {page === 'my-videos' && (
   <div className="animate-fadein">
@@ -5949,6 +6149,17 @@ function AdminReports() {
     } catch (e) { setErr(e.message); }
     finally { setLoading(false); }
   };
+
+  useEffect(() => {
+  if (page !== 'home' || activeCategory === 'following') return;
+  const el = sentinelRef.current;
+  if (!el) return;
+  const obs = new IntersectionObserver((entries) => {
+    if (entries[0].isIntersecting) loadMoreVideos();
+  }, { rootMargin: '300px' });
+  obs.observe(el);
+  return () => obs.disconnect();
+}, [page, activeCategory, loadingMore, hasMoreVideos]);
 
   useEffect(() => { load(status); }, [status]);
 
