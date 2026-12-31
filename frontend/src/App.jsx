@@ -2871,8 +2871,7 @@ const sortedComments = (list) => {
   <p className="text-[10px] uppercase text-gray-500 font-bold tracking-wider">Library</p>
 </div>
 <SidebarBtn icon={<Clock />} label="Watch Later" active={page === 'watch-later'} onClick={() => { goTo('watch-later'); fetchMyPlaylists(); setMobileNavOpen(false); }} />
-            <SidebarBtn icon={<PlaySquare />} label="Playlists" active={page === 'playlists'} onClick={() => { goTo('playlists'); fetchMyPlaylists(); setMobileNavOpen(false); }} />
-            <SidebarBtn icon={<MessageSquare />} label="Socials" active={page === 'socials'} onClick={() => { goTo('socials'); fetchPosts(); }} />
+<SidebarBtn icon={<PlaySquare />} label="Playlists" active={page === 'playlists'} onClick={() => { goTo('playlists'); fetchMyPlaylists(); setMobileNavOpen(false); }} />
 <SidebarBtn icon={<BarChart3 />} label="Analytics" active={page === 'analytics'} onClick={() => { goTo('analytics'); fetchCreatorAnalytics(); setMobileNavOpen(false); }} />
 <SidebarBtn icon={<MessageSquare />} label="Socials" active={page === 'socials'} onClick={() => { goTo('socials'); fetchPosts(); }} />
 <SidebarBtn icon={<HelpCircle />} label="Daily Trivia" active={page === 'trivia'} onClick={() => { goTo('trivia'); fetchDailyTrivia(); }} />
@@ -2944,6 +2943,7 @@ const sortedComments = (list) => {
   <SidebarBtn icon={<PlaySquare />} label="Playlists" active={page === 'playlists'} onClick={() => { goTo('playlists'); fetchMyPlaylists(); }} />
   <SidebarBtn icon={<MessageSquare />} label="Socials" active={page === 'socials'} onClick={() => { goTo('socials'); fetchPosts(); }} />
   <SidebarBtn icon={<BarChart3 />} label="Analytics" active={page === 'analytics'} onClick={() => { goTo('analytics'); fetchCreatorAnalytics(); }} />
+  <SidebarBtn icon={<HelpCircle />} label="Daily Trivia" active={page === 'trivia'} onClick={() => { goTo('trivia'); fetchDailyTrivia(); }} />
   <SidebarBtn icon={<TrendingUp />} label="Earnings" active={page === 'earnings'} onClick={() => { goTo('earnings'); fetchEarnings(); fetchCoins(); }} />
   <SidebarBtn icon={<MessageSquare />} label="Messages" active={page === 'messages'} onClick={() => { goTo('messages'); fetchDmList(); }} />
 
