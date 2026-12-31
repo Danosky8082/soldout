@@ -3704,6 +3704,31 @@ const sortedComments = (list) => {
   </button>
 </div>
 
+{(() => {
+  const quotes = (() => {
+    try { return JSON.parse(selectedVideo.quotes || '[]'); } catch { return []; }
+  })();
+  if (!quotes.length && !selectedVideo.goofs) return null;
+  return (
+    <div className="border-t border-gray-800 pt-4 mt-4 space-y-3">
+      {quotes.length > 0 && (
+        <div>
+          <h3 className="text-sm font-bold text-white mb-2">Quotes</h3>
+          <ul className="space-y-1 text-xs text-gray-300 italic">
+            {quotes.map((q, i) => <li key={i}>“{q}”</li>)}
+          </ul>
+        </div>
+      )}
+      {selectedVideo.goofs && (
+        <div>
+          <h3 className="text-sm font-bold text-white mb-2">Goofs</h3>
+          <p className="text-xs text-gray-300 whitespace-pre-wrap">{selectedVideo.goofs}</p>
+        </div>
+      )}
+    </div>
+  );
+})()}
+
       {/* Comments */}
       <div className="bg-[#181818] border border-gray-800 rounded-xl p-5">
         <div className="flex items-center justify-between mb-5">

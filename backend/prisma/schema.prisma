@@ -89,6 +89,8 @@ model Video {
   playlistItems  PlaylistItem[]
   tips           Tip[]
   viewEvents     ViewEvent[]
+  quotes         String?
+  goofs          String?
 
   @@index([createdAt])
   @@index([status])

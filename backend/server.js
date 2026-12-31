@@ -1201,6 +1201,20 @@ app.post('/api/admin/videos/:id/synopsis', adminRequired, async (req, res) => {
   }
 });
 
+app.put('/api/admin/videos/:id/extras', adminRequired, async (req, res) => {
+  try {
+    const { quotes, goofs } = req.body;
+    const video = await prisma.video.update({
+      where: { id: req.params.id },
+      data: {
+        quotes: quotes ? JSON.stringify(quotes) : null,
+        goofs: goofs || null
+      }
+    });
+    res.json(video);
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
 // ---------- ADMIN: VIDEO REVIEW ----------
 app.get('/api/admin/videos', adminRequired, async (req, res) => {
   try {
