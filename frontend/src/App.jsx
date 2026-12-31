@@ -949,6 +949,7 @@ useEffect(() => {
   const [replyTo, setReplyTo] = useState(null);
   const [replyText, setReplyText] = useState('');
   const [triviaAnswer, setTriviaAnswer] = useState({});
+  const [triviaResult, setTriviaResult] = useState({});
   const [error, setError] = useState('');
   const [info, setInfo] = useState('');
   const [avatarFile, setAvatarFile] = useState(null);
@@ -999,7 +1000,7 @@ const [followingFeedLoading, setFollowingFeedLoading] = useState(false);
   const sentinelRef = useRef(null);
   
   const [newTrivia, setNewTrivia] = useState({ question: '', options: ['', '', '', ''], answerIndex: 0 });
-  const [triviaResult, setTriviaResult] = useState({}); // { [triviaId]: { choice, correct } }
+  
 
   const [newTrack, setNewTrack] = useState({ title: '', artist: '', album: '', year: '', audioUrl: '', coverUrl: '', spotifyUrl: '', youtubeUrl: '' });
 
@@ -2368,7 +2369,7 @@ const sortedComments = (list) => {
     });
     const json = await res.json();
     if (!res.ok) throw new Error(json.error);
-    setTriviaResult(prev => ({ ...prev, [triviaId]: { choice: idx, correct: json.correct } }));
+        setTriviaResult(prev => ({ ...prev, [triviaId]: { choice: idx, correct: json.correct } }));
   } catch (e) { setError(e.message); }
   finally { endBar(); }
 };
@@ -3500,18 +3501,12 @@ const sortedComments = (list) => {
 
       {/* Tabs */}
       <VideoInfoTabs
-        selectedVideo={selectedVideo}
-        user={user}
-        triviaAnswer={triviaAnswer}
-        voteTrivia={voteTrivia}
-        newTrivia={newTrivia}
-        setNewTrivia={setNewTrivia}
-        submitTrivia={submitTrivia}
-        newTrack={newTrack}
-        setNewTrack={setNewTrack}
-        addSoundtrack={addSoundtrack}
-        removeSoundtrack={removeSoundtrack}
-      />
+  selectedVideo={selectedVideo}
+  user={user}
+  triviaResult={triviaResult}
+  voteTrivia={voteTrivia}
+  removeSoundtrack={removeSoundtrack}
+/>
     </div>
   </div>
 )}{page === 'search' && searchResults && (
@@ -5424,28 +5419,53 @@ function CommentThread({
   );
 }
 
-function VideoInfoTabs({ selectedVideo, user, triviaAnswer, voteTrivia, newTrivia, setNewTrivia, submitTrivia, newTrack, setNewTrack, addSoundtrack, removeSoundtrack }) {
-  const [tab, setTab] = useState('synopsis'); // synopsis | soundtracks | trivia
-  const [showAddTrack, setShowAddTrack] = useState(false);
-  const [showAddTrivia, setShowAddTrivia] = useState(false);
+function VideoInfoTabs({
+  selectedVideo,
+  user,
+  triviaResult,          // NEW prop (from App)
+  voteTrivia,
+  removeSoundtrack
+}) {
+  const hasSoundtracks = (selectedVideo.soundtracks?.length || 0) > 0;
+  const hasTrivia = (selectedVideo.trivia?.length || 0) > 0;
+
+  // Build the tab list dynamically — only include tabs that have content
+  const tabs = [
+    { id: 'synopsis', label: 'Synopsis', icon: <Film className="w-4 h-4" /> },
+    ...(hasSoundtracks
+      ? [{
+          id: 'soundtracks',
+          label: `Audio (${selectedVideo.soundtracks.length})`,
+          icon: <Music className="w-4 h-4" />
+        }]
+      : []),
+    ...(hasTrivia
+      ? [{
+          id: 'trivia',
+          label: `Trivia (${selectedVideo.trivia.length})`,
+          icon: <HelpCircle className="w-4 h-4" />
+        }]
+      : []),
+  ];
+
+  // If the currently selected tab disappears (e.g. after the last soundtrack is deleted),
+  // fall back to synopsis.
+  const [tab, setTab] = useState('synopsis');
+  const activeTab = tabs.some(t => t.id === tab) ? tab : 'synopsis';
 
   return (
     <div className="bg-[#181818] border border-gray-800 rounded-xl overflow-hidden">
       {/* Tabs header */}
       <div className="flex border-b border-gray-800 bg-[#141414]">
-        {[
-          { id: 'synopsis', label: 'Synopsis', icon: <Film className="w-4 h-4" /> },
-         { id: 'soundtracks', label: `Audio${selectedVideo.soundtracks?.length ? ` (${selectedVideo.soundtracks.length})` : ''}`, icon: <Music className="w-4 h-4" /> },
-          { id: 'trivia', label: `Trivia${selectedVideo.trivia?.length ? ` (${selectedVideo.trivia.length})` : ''}`, icon: <HelpCircle className="w-4 h-4" /> },
-        ].map(t => (
+        {tabs.map(t => (
           <button
             key={t.id}
             onClick={() => setTab(t.id)}
             className={`flex-1 flex items-center justify-center gap-1.5 px-2 py-3 text-xs font-semibold transition ${
-  tab === t.id
-    ? 'bg-[#272727] text-white border-b-2 border-red-500'
-    : 'text-gray-400 hover:text-gray-200 hover:bg-[#202020]'
-}`}
+              activeTab === t.id
+                ? 'bg-[#272727] text-white border-b-2 border-red-500'
+                : 'text-gray-400 hover:text-gray-200 hover:bg-[#202020]'
+            }`}
           >
             {t.icon} {t.label}
           </button>
@@ -5454,7 +5474,7 @@ function VideoInfoTabs({ selectedVideo, user, triviaAnswer, voteTrivia, newTrivi
 
       <div className="p-4">
         {/* SYNOPSIS TAB */}
-        {tab === 'synopsis' && (
+        {activeTab === 'synopsis' && (
           selectedVideo.synopsis ? (
             <p className="text-xs text-gray-300 leading-relaxed whitespace-pre-wrap">{selectedVideo.synopsis}</p>
           ) : (
@@ -5462,137 +5482,84 @@ function VideoInfoTabs({ selectedVideo, user, triviaAnswer, voteTrivia, newTrivi
           )
         )}
 
-        {/* SOUNDTRACKS TAB */}
-        {tab === 'soundtracks' && (
-          <div className="space-y-3">
-            {(!selectedVideo.soundtracks || selectedVideo.soundtracks.length === 0) ? (
-              <p className="text-xs text-gray-500 italic">No soundtracks added yet.</p>
-            ) : (
-              <div className="space-y-2 max-h-[240px] overflow-y-auto pr-1 custom-scroll category-scroll">
-                {selectedVideo.soundtracks.map((t) => (
-                  <div key={t.id} className="flex gap-2 bg-[#121212] border border-gray-800 rounded-lg p-2">
-                    {t.coverUrl ? (
-                      <img src={t.coverUrl} alt={t.title} className="w-11 h-11 rounded object-cover shrink-0" />
-                    ) : (
-                      <div className="w-11 h-11 rounded bg-purple-900/50 flex items-center justify-center shrink-0">
-                        <Music className="w-4 h-4 text-purple-300" />
-                      </div>
-                    )}
-                    <div className="flex-1 min-w-0">
-                      <p className="text-xs font-semibold text-gray-100 truncate">{t.title}</p>
-                      <p className="text-[11px] text-gray-400 truncate">
-                        {t.artist}{t.album ? ` • ${t.album}` : ''}{t.year ? ` (${t.year})` : ''}
-                      </p>
-                      <div className="flex flex-wrap gap-1 mt-1">
-                        {t.spotifyUrl && (
-                          <a href={t.spotifyUrl} target="_blank" rel="noreferrer" className="text-[10px] px-2 py-0.5 rounded-full bg-green-900/60 text-green-300 hover:bg-green-800/60">Spotify</a>
-                        )}
-                        {t.youtubeUrl && (
-                          <a href={t.youtubeUrl} target="_blank" rel="noreferrer" className="text-[10px] px-2 py-0.5 rounded-full bg-red-900/60 text-red-300 hover:bg-red-800/60">YouTube</a>
-                        )}
-                        {(t.addedById === user?.id || user?.role === 'ADMIN') && (
-                          <button onClick={() => removeSoundtrack(t.id)} className="text-[10px] px-2 py-0.5 rounded-full bg-gray-800 text-gray-300 hover:bg-gray-700">Remove</button>
-                        )}
-                      </div>
-                      {t.audioUrl && (
-                        <audio controls src={t.audioUrl} className="w-full mt-1 h-7" />
-                      )}
-                    </div>
+        {/* SOUNDTRACKS TAB (read-only — add form moved to upload/edit) */}
+        {activeTab === 'soundtracks' && (
+          <div className="space-y-2 max-h-[260px] overflow-y-auto pr-1 custom-scroll category-scroll">
+            {selectedVideo.soundtracks.map((t) => (
+              <div key={t.id} className="flex gap-2 bg-[#121212] border border-gray-800 rounded-lg p-2">
+                {t.coverUrl ? (
+                  <img src={t.coverUrl} alt={t.title} className="w-11 h-11 rounded object-cover shrink-0" />
+                ) : (
+                  <div className="w-11 h-11 rounded bg-purple-900/50 flex items-center justify-center shrink-0">
+                    <Music className="w-4 h-4 text-purple-300" />
                   </div>
-                ))}
-              </div>
-            )}
-
-            <button
-              onClick={() => setShowAddTrack(v => !v)}
-              className="flex items-center gap-1 text-[11px] text-purple-400 hover:text-purple-300 font-medium"
-            >
-              <Plus className="w-3.5 h-3.5" /> {showAddTrack ? 'Cancel' : 'Add soundtrack'}
-            </button>
-
-            {showAddTrack && (
-              <form onSubmit={(e) => { addSoundtrack(e); setShowAddTrack(false); }} className="space-y-2 pt-2 border-t border-gray-800">
-                <input value={newTrack.title} onChange={(e) => setNewTrack({ ...newTrack, title: e.target.value })} placeholder="Track title *" className="w-full bg-[#121212] border border-gray-700 p-1.5 rounded-md text-xs text-gray-100" />
-                <input value={newTrack.artist} onChange={(e) => setNewTrack({ ...newTrack, artist: e.target.value })} placeholder="Artist *" className="w-full bg-[#121212] border border-gray-700 p-1.5 rounded-md text-xs text-gray-100" />
-                <div className="grid grid-cols-2 gap-1.5">
-                  <input value={newTrack.album} onChange={(e) => setNewTrack({ ...newTrack, album: e.target.value })} placeholder="Album" className="bg-[#121212] border border-gray-700 p-1.5 rounded-md text-xs text-gray-100" />
-                  <input value={newTrack.year} onChange={(e) => setNewTrack({ ...newTrack, year: e.target.value })} placeholder="Year" className="bg-[#121212] border border-gray-700 p-1.5 rounded-md text-xs text-gray-100" />
+                )}
+                <div className="flex-1 min-w-0">
+                  <p className="text-xs font-semibold text-gray-100 truncate">{t.title}</p>
+                  <p className="text-[11px] text-gray-400 truncate">
+                    {t.artist}{t.album ? ` • ${t.album}` : ''}{t.year ? ` (${t.year})` : ''}
+                  </p>
+                  <div className="flex flex-wrap gap-1 mt-1">
+                    {t.spotifyUrl && (
+                      <a href={t.spotifyUrl} target="_blank" rel="noreferrer" className="text-[10px] px-2 py-0.5 rounded-full bg-green-900/60 text-green-300 hover:bg-green-800/60">Spotify</a>
+                    )}
+                    {t.youtubeUrl && (
+                      <a href={t.youtubeUrl} target="_blank" rel="noreferrer" className="text-[10px] px-2 py-0.5 rounded-full bg-red-900/60 text-red-300 hover:bg-red-800/60">YouTube</a>
+                    )}
+                    {(t.addedById === user?.id || user?.role === 'ADMIN') && (
+                      <button onClick={() => removeSoundtrack(t.id)} className="text-[10px] px-2 py-0.5 rounded-full bg-gray-800 text-gray-300 hover:bg-gray-700">Remove</button>
+                    )}
+                  </div>
+                  {t.audioUrl && (
+                    <audio controls src={t.audioUrl} className="w-full mt-1 h-7" />
+                  )}
                 </div>
-                <input value={newTrack.spotifyUrl} onChange={(e) => setNewTrack({ ...newTrack, spotifyUrl: e.target.value })} placeholder="Spotify URL" className="w-full bg-[#121212] border border-gray-700 p-1.5 rounded-md text-xs text-gray-100" />
-                <input value={newTrack.youtubeUrl} onChange={(e) => setNewTrack({ ...newTrack, youtubeUrl: e.target.value })} placeholder="YouTube URL" className="w-full bg-[#121212] border border-gray-700 p-1.5 rounded-md text-xs text-gray-100" />
-                <input value={newTrack.audioUrl} onChange={(e) => setNewTrack({ ...newTrack, audioUrl: e.target.value })} placeholder="Direct audio URL (.mp3)" className="w-full bg-[#121212] border border-gray-700 p-1.5 rounded-md text-xs text-gray-100" />
-                <button type="submit" className="w-full bg-purple-600 hover:bg-purple-700 text-white px-3 py-1.5 rounded-full text-xs font-semibold transition">Save Soundtrack</button>
-              </form>
-            )}
+              </div>
+            ))}
           </div>
         )}
 
-        {/* TRIVIA TAB */}
-        {tab === 'trivia' && (
-          <div className="space-y-3">
-            {selectedVideo.trivia.length === 0 ? (
-              <p className="text-xs text-gray-500 italic">No trivia added yet.</p>
-            ) : (
-              <div className="space-y-3 max-h-[260px] overflow-y-auto pr-1 custom-scroll category-scroll">
-                {selectedVideo.trivia.map((t) => {
-                  const opts = t.options;
-                  const chosen = triviaAnswer[t.id];
-                  const isCorrect = chosen === t.answerIndex;
-                  return (
-                    <div key={t.id} className="border-b border-gray-800 pb-3 last:border-0">
-                      <p className="font-medium mb-2 text-xs text-gray-100">{t.question}</p>
-                      <div className="grid grid-cols-1 gap-1.5">
-                        {opts.map((opt, idx) => (
-                          <button
-                            key={idx}
-                            onClick={() => voteTrivia(t.id, idx)}
-                            className={`text-left px-2 py-1.5 rounded-md border text-xs transition ${
-                              chosen === idx
-                                ? idx === t.answerIndex
-                                  ? 'bg-green-900/50 border-green-600 text-green-300'
-                                  : 'bg-red-900/50 border-red-600 text-red-300'
-                                : 'border-gray-700 hover:bg-gray-800 text-gray-200'
-                            }`}
-                          >
-                            {opt}
-                          </button>
-                        ))}
-                      </div>
-                      {chosen !== undefined && (
-                        <p className={`text-[11px] mt-1.5 font-semibold ${isCorrect ? 'text-green-400' : 'text-red-400'}`}>
-                          {isCorrect ? '✅ Correct!' : '❌ Wrong answer'}
-                        </p>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-
-            <button
-              onClick={() => setShowAddTrivia(v => !v)}
-              className="flex items-center gap-1 text-[11px] text-red-400 hover:text-red-300 font-medium"
-            >
-              <Plus className="w-3.5 h-3.5" /> {showAddTrivia ? 'Cancel' : 'Add trivia'}
-            </button>
-
-            {showAddTrivia && (
-              <form onSubmit={(e) => { submitTrivia(e); setShowAddTrivia(false); }} className="space-y-2 pt-2 border-t border-gray-800">
-                <input value={newTrivia.question} onChange={(e) => setNewTrivia({ ...newTrivia, question: e.target.value })} placeholder="Question" className="w-full bg-[#121212] border border-gray-700 p-1.5 rounded-md text-xs text-gray-100" />
-                <div className="grid grid-cols-2 gap-1.5">
-                  {newTrivia.options.map((o, i) => (
-                    <input key={i} value={o} onChange={(e) => { const opts = [...newTrivia.options]; opts[i] = e.target.value; setNewTrivia({ ...newTrivia, options: opts }); }} placeholder={`Option ${i + 1}`} className="bg-[#121212] border border-gray-700 p-1.5 rounded-md text-xs text-gray-100" />
-                  ))}
+        {/* TRIVIA TAB (instant feedback — add form moved to upload/edit) */}
+        {activeTab === 'trivia' && (
+          <div className="space-y-3 max-h-[280px] overflow-y-auto pr-1 custom-scroll category-scroll">
+            {selectedVideo.trivia.map((t) => {
+              const result = triviaResult?.[t.id];
+              const voted = !!result;
+              return (
+                <div key={t.id} className="border-b border-gray-800 pb-3 last:border-0">
+                  <p className="font-medium mb-2 text-xs text-gray-100">🧠 {t.question}</p>
+                  <div className="grid grid-cols-1 gap-1.5">
+                    {t.options.map((opt, idx) => {
+                      const isCorrect = idx === t.answerIndex;
+                      const isMine = voted && result.choice === idx;
+                      let cls = 'border-gray-700 hover:bg-gray-800 text-gray-200';
+                      if (voted && isCorrect) cls = 'bg-green-900/50 border-green-600 text-green-300';
+                      else if (voted && isMine && !isCorrect) cls = 'bg-red-900/50 border-red-600 text-red-300';
+                      return (
+                        <button
+                          key={idx}
+                          disabled={voted}
+                          onClick={() => voteTrivia(t.id, idx)}
+                          className={`text-left px-2 py-1.5 rounded-md border text-xs transition ${cls}`}
+                        >
+                          <span className="font-mono mr-1.5">{String.fromCharCode(65 + idx)}.</span>
+                          {opt}
+                          {voted && isCorrect && <CheckCircle2 className="inline w-3.5 h-3.5 ml-1.5 text-green-400" />}
+                          {voted && isMine && !isCorrect && <XCircle className="inline w-3.5 h-3.5 ml-1.5 text-red-400" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {voted && (
+                    <p className={`text-[11px] mt-1.5 font-semibold ${result.correct ? 'text-green-400' : 'text-red-400'}`}>
+                      {result.correct
+                        ? '✓ Correct!'
+                        : `✗ The answer is "${t.options[t.answerIndex]}"`}
+                    </p>
+                  )}
                 </div>
-                <div className="flex items-center gap-2 text-xs">
-                  <span className="text-gray-400">Correct:</span>
-                  <select value={newTrivia.answerIndex} onChange={(e) => setNewTrivia({ ...newTrivia, answerIndex: Number(e.target.value) })} className="bg-[#121212] border border-gray-700 rounded p-1 text-gray-100">
-                    {[0, 1, 2, 3].map(i => <option key={i} value={i}>{i + 1}</option>)}
-                  </select>
-                  <button type="submit" className="ml-auto bg-red-600 hover:bg-red-700 text-white px-3 py-1 rounded-full text-[11px] transition">Save Trivia</button>
-                </div>
-              </form>
-            )}
+              );
+            })}
           </div>
         )}
       </div>
