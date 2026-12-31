@@ -981,6 +981,213 @@ app.post('/api/trivia/:triviaId/vote', authRequired, async (req, res) => {
   }
 });
 
+// ---------- DAILY TRIVIA GAME ----------
+function shuffleArr(arr) {
+  const a = [...arr];
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+
+async function getDailyLeaderboard(date) {
+  const plays = await prisma.triviaGamePlay.findMany({
+    where: { playedDate: date },
+    orderBy: [{ score: 'desc' }, { createdAt: 'asc' }],
+    take: 20,
+    include: { user: { select: { id: true, name: true, avatarUrl: true } } }
+  });
+  return plays.map((p, i) => ({
+    rank: i + 1,
+    userId: p.user.id,
+    name: p.user.name,
+    avatarUrl: p.user.avatarUrl,
+    score: p.score,
+    coinsEarned: p.coinsEarned
+  }));
+}
+
+// GET /api/trivia-game/daily — today's 5 questions (or already-played state)
+app.get('/api/trivia-game/daily', authRequired, async (req, res) => {
+  try {
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+
+    const played = await prisma.triviaGamePlay.findUnique({
+      where: { userId_playedDate: { userId: req.user.id, playedDate: today } }
+    });
+    if (played) {
+      return res.json({
+        alreadyPlayed: true,
+        score: played.score,
+        coinsEarned: played.coinsEarned,
+        leaderboard: await getDailyLeaderboard(today)
+      });
+    }
+
+    const pool = await prisma.video.findMany({
+      where: { status: 'APPROVED' },
+      take: 60,
+      orderBy: { views: 'desc' },
+      include: {
+        user: { select: { id: true, name: true } },
+        categories: { include: { category: true } }
+      }
+    });
+
+    if (pool.length < 5) {
+      return res.json({ alreadyPlayed: false, questions: [], message: 'Not enough videos yet' });
+    }
+
+    const picked = shuffleArr(pool).slice(0, 5);
+
+    const questions = picked.map(v => {
+      const genres = v.categories
+        .filter(c => c.category.slug !== 'shorts')
+        .map(c => c.category.name);
+
+      const types = [];
+      if (genres.length > 0) types.push('genre');
+      if (v.user?.name) types.push('creator');
+      types.push('views');
+
+      const type = types[Math.floor(Math.random() * types.length)];
+
+      if (type === 'genre') {
+        const correct = genres[0];
+        const allGenres = pool.flatMap(p =>
+          p.categories.filter(c => c.category.slug !== 'shorts').map(c => c.category.name)
+        );
+        const wrong = shuffleArr(
+          Array.from(new Set(allGenres.filter(g => g !== correct)))
+        ).slice(0, 3);
+        return {
+          type: 'genre',
+          videoId: v.id,
+          thumbnailUrl: v.thumbnailUrl,
+          title: v.title,
+          question: 'Which genre best fits this video?',
+          options: shuffleArr([correct, ...wrong]),
+          _correct: correct
+        };
+      }
+
+      if (type === 'creator') {
+        const correct = v.user.name;
+        const wrong = shuffleArr(
+          Array.from(new Set(pool.map(p => p.user?.name).filter(n => n && n !== correct)))
+        ).slice(0, 3);
+        return {
+          type: 'creator',
+          videoId: v.id,
+          thumbnailUrl: v.thumbnailUrl,
+          title: v.title,
+          question: 'Who uploaded this video?',
+          options: shuffleArr([correct, ...wrong]),
+          _correct: correct
+        };
+      }
+
+      const bucket = v.views < 1000 ? '<1K' : v.views < 10000 ? '1K–10K' : v.views < 100000 ? '10K–100K' : '100K+';
+      return {
+        type: 'views',
+        videoId: v.id,
+        thumbnailUrl: v.thumbnailUrl,
+        title: v.title,
+        question: 'Roughly how many views does this video have?',
+        options: shuffleArr(['<1K', '1K–10K', '10K–100K', '100K+']),
+        _correct: bucket
+      };
+    });
+
+    const publicQuestions = questions.map(({ _correct, ...rest }) => rest);
+    res.json({ alreadyPlayed: false, questions: publicQuestions });
+  } catch (err) {
+    console.error('DAILY TRIVIA failed:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// POST /api/trivia-game/submit — score answers, award coins
+app.post('/api/trivia-game/submit', authRequired, async (req, res) => {
+  try {
+    const { answers } = req.body;
+    if (!Array.isArray(answers) || answers.length !== 5) {
+      return res.status(400).json({ error: '5 answers required' });
+    }
+
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+
+    const existing = await prisma.triviaGamePlay.findUnique({
+      where: { userId_playedDate: { userId: req.user.id, playedDate: today } }
+    });
+    if (existing) return res.status(400).json({ error: 'Already played today' });
+
+    let score = 0;
+    for (const a of answers) {
+      const video = await prisma.video.findUnique({
+        where: { id: a.videoId },
+        include: {
+          user: { select: { name: true } },
+          categories: { include: { category: true } }
+        }
+      });
+      if (!video) continue;
+
+      if (a.type === 'genre') {
+        const correct = video.categories
+          .filter(c => c.category.slug !== 'shorts')
+          .map(c => c.category.name)[0];
+        if (a.chosen === correct) score++;
+      } else if (a.type === 'creator') {
+        if (a.chosen === video.user.name) score++;
+      } else if (a.type === 'views') {
+        const bucket = video.views < 1000 ? '<1K'
+          : video.views < 10000 ? '1K–10K'
+          : video.views < 100000 ? '10K–100K'
+          : '100K+';
+        if (a.chosen === bucket) score++;
+      }
+    }
+
+    const coinsEarned = score * 1 + (score === 5 ? 5 : 0);
+
+    await prisma.triviaGamePlay.create({
+      data: {
+        userId: req.user.id,
+        playedDate: today,
+        score,
+        coinsEarned
+      }
+    });
+
+    await prisma.user.update({
+      where: { id: req.user.id },
+      data: { coins: { increment: coinsEarned } }
+    });
+
+    res.json({
+      score,
+      coinsEarned,
+      leaderboard: await getDailyLeaderboard(today)
+    });
+  } catch (err) {
+    console.error('TRIVIA SUBMIT failed:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// GET /api/trivia-game/leaderboard — today's top 20
+app.get('/api/trivia-game/leaderboard', async (req, res) => {
+  try {
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    res.json(await getDailyLeaderboard(today));
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
 app.post('/api/admin/videos/:id/synopsis', adminRequired, async (req, res) => {
   try {
     const { synopsis } = req.body;

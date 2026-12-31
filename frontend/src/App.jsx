@@ -916,6 +916,35 @@ function highlightText(text, query) {
   );
 }
 
+function TriviaLeaderboard({ rows }) {
+  if (!rows || rows.length === 0) {
+    return (
+      <p className="text-xs text-gray-500 text-center py-2">
+        No one has played yet today — be the first!
+      </p>
+    );
+  }
+  return (
+    <div className="text-left">
+      <h3 className="font-bold text-white mb-2 text-sm">Today's leaderboard</h3>
+      <div className="space-y-1">
+        {rows.slice(0, 10).map(r => (
+          <div
+            key={r.userId}
+            className="flex items-center gap-2 bg-[#121212] border border-gray-800 rounded-lg px-3 py-1.5"
+          >
+            <span className="text-xs font-bold text-amber-400 w-6">#{r.rank}</span>
+            <Avatar name={r.name} url={r.avatarUrl} size={20} />
+            <span className="text-xs text-gray-200 flex-1 truncate">@{r.name}</span>
+            <span className="text-xs font-semibold text-white">{r.score}/5</span>
+            <span className="text-[10px] text-amber-400">+{r.coinsEarned}🪙</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export default function App() {
 
   // Automatic access-token refresh every 12 minutes
@@ -1070,6 +1099,15 @@ const [earnings, setEarnings] = useState({ tips: [], total: 0 });
 const [pushEnabled, setPushEnabled] = useState(false);
 
 const [creatorAnalytics, setCreatorAnalytics] = useState(null);
+
+// ---------- DAILY TRIVIA GAME ----------
+const [triviaGame, setTriviaGame] = useState(null);
+const [triviaAnswers, setTriviaAnswers] = useState({});   // { videoId: chosen }
+const [triviaGameResult, setTriviaGameResult] = useState(null); // { score, coinsEarned, leaderboard }
+const [triviaLeaderboard, setTriviaLeaderboard] = useState([]);
+const [triviaLoading, setTriviaLoading] = useState(false);
+
+  
 const [creatorAnalyticsLoading, setCreatorAnalyticsLoading] = useState(false);
 
 const [dmList, setDmList] = useState([]);
@@ -2215,6 +2253,58 @@ const fetchPostComments = async (postId) => {
   finally { setSuggestedLoading(false); }
 };
 
+const fetchDailyTrivia = async () => {
+  if (!user) return;
+  setTriviaLoading(true);
+  try {
+    const res = await apiFetch('/trivia-game/daily', { headers: authHeaders() });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error);
+    setTriviaGame(data);
+    setTriviaAnswers({});
+    setTriviaGameResult(
+      data.alreadyPlayed
+        ? { score: data.score, coinsEarned: data.coinsEarned || 0, leaderboard: data.leaderboard || [] }
+        : null
+    );
+    setTriviaLeaderboard(data.leaderboard || []);
+  } catch (e) {
+    setError('Could not load trivia: ' + e.message);
+  } finally {
+    setTriviaLoading(false);
+  }
+};
+
+const submitTriviaGame = async () => {
+  if (!triviaGame?.questions?.length) return;
+  if (Object.keys(triviaAnswers).length < triviaGame.questions.length) {
+    setError('Answer all 5 questions first');
+    return;
+  }
+  beginBlocking();
+  try {
+    const answers = triviaGame.questions.map(q => ({
+      videoId: q.videoId,
+      type: q.type,
+      chosen: triviaAnswers[q.videoId]
+    }));
+    const res = await apiFetch('/trivia-game/submit', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...authHeaders() },
+      body: JSON.stringify({ answers })
+    });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.error);
+    setTriviaGameResult(json);
+    setTriviaLeaderboard(json.leaderboard || []);
+    fetchCoins();   // refresh coin balance
+  } catch (e) {
+    setError(e.message);
+  } finally {
+    endBlocking();
+  }
+};
+
 const addPostComment = async (e, parentId = null) => {
   e.preventDefault();
   if (!requireAuth('comment')) return;
@@ -2785,6 +2875,7 @@ const sortedComments = (list) => {
             <SidebarBtn icon={<MessageSquare />} label="Socials" active={page === 'socials'} onClick={() => { goTo('socials'); fetchPosts(); }} />
 <SidebarBtn icon={<BarChart3 />} label="Analytics" active={page === 'analytics'} onClick={() => { goTo('analytics'); fetchCreatorAnalytics(); setMobileNavOpen(false); }} />
 <SidebarBtn icon={<MessageSquare />} label="Socials" active={page === 'socials'} onClick={() => { goTo('socials'); fetchPosts(); }} />
+<SidebarBtn icon={<HelpCircle />} label="Daily Trivia" active={page === 'trivia'} onClick={() => { goTo('trivia'); fetchDailyTrivia(); }} />
 <SidebarBtn icon={<TrendingUp />} label="Earnings" active={page === 'earnings'} onClick={() => { goTo('earnings'); fetchEarnings(); fetchCoins(); setMobileNavOpen(false); }} />
 <SidebarBtn icon={<MessageSquare />} label="Messages" active={page === 'messages'} onClick={() => { goTo('messages'); fetchDmList(); setMobileNavOpen(false); }} />
 
@@ -2996,6 +3087,138 @@ const sortedComments = (list) => {
         ))}
       </div>
     )}
+  </div>
+)}
+
+{page === 'trivia' && (
+  <div className="animate-fadein max-w-3xl mx-auto">
+    <div className="flex items-center gap-3 mb-1">
+      <HelpCircle className="w-6 h-6 text-amber-500" />
+      <h1 className="text-2xl font-bold text-white">Daily Trivia</h1>
+    </div>
+    <p className="text-xs text-gray-500 mb-5">
+      5 questions about videos on Soldout. 1 coin per correct answer · +5 bonus for a perfect score.
+    </p>
+
+    {!user ? (
+      <EmptyState
+        icon={<HelpCircle className="w-12 h-12" />}
+        title="Sign in to play Daily Trivia"
+        subtitle="Answer 5 questions, earn coins, top the leaderboard."
+        action={{ label: 'Sign in', onClick: () => goTo('auth') }}
+      />
+    ) : triviaLoading ? (
+      <div className="flex items-center gap-2 text-gray-400 py-8">
+        <Loader2 className="w-4 h-4 animate-spin" /> Loading today's questions…
+      </div>
+    ) : !triviaGame ? (
+      <EmptyState
+        icon={<HelpCircle className="w-12 h-12" />}
+        title="Couldn't load trivia"
+        subtitle="Try refreshing the page."
+      />
+    ) : triviaGame.questions?.length === 0 ? (
+      <EmptyState
+        icon={<HelpCircle className="w-12 h-12" />}
+        title="Not enough videos yet"
+        subtitle="The quiz is generated from existing videos. Check back once there are more."
+      />
+    ) : triviaGameResult ? (
+      <div className="bg-[#181818] border border-gray-800 rounded-2xl p-6 text-center mb-4">
+        <p className="text-5xl mb-3">
+          {triviaGameResult.score === 5 ? '🏆' : triviaGameResult.score >= 3 ? '🎉' : '💪'}
+        </p>
+        <h2 className="text-2xl font-bold text-white mb-1">
+          {triviaGameResult.score} / 5
+        </h2>
+        {triviaGameResult.coinsEarned > 0 && (
+          <p className="text-amber-400 font-semibold mb-3">
+            +{triviaGameResult.coinsEarned} coins earned
+          </p>
+        )}
+        <p className="text-sm text-gray-400 mb-4">
+          Come back tomorrow for a new set of questions.
+        </p>
+      </div>
+    ) : (
+      <>
+        <div className="space-y-4 mb-6">
+          {triviaGame.questions.map((q, i) => (
+            <div
+              key={q.videoId}
+              className="bg-[#181818] border border-gray-800 rounded-2xl p-4"
+            >
+              <div className="flex gap-3 mb-3">
+                {q.thumbnailUrl && (
+                  <img
+                    src={q.thumbnailUrl}
+                    alt=""
+                    className="w-24 h-16 rounded object-cover shrink-0 bg-[#121212]"
+                    loading="lazy"
+                  />
+                )}
+                <div className="min-w-0 flex-1">
+                  <p className="text-[10px] uppercase font-bold text-gray-500">
+                    Question {i + 1} of {triviaGame.questions.length}
+                  </p>
+                  <p className="text-sm font-semibold text-white leading-snug">
+                    {q.question}
+                  </p>
+                  {q.title && (
+                    <p className="text-[11px] text-gray-500 truncate mt-0.5">
+                      "{q.title}"
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                {q.options.map(opt => {
+                  const selected = triviaAnswers[q.videoId] === opt;
+                  return (
+                    <button
+                      key={opt}
+                      onClick={() =>
+                        setTriviaAnswers(prev => ({ ...prev, [q.videoId]: opt }))
+                      }
+                      className={`text-xs px-3 py-2 rounded-lg border transition ${
+                        selected
+                          ? 'bg-red-600 border-red-600 text-white'
+                          : 'bg-[#121212] border-gray-800 text-gray-300 hover:border-gray-600'
+                      }`}
+                    >
+                      {opt}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+        </div>
+
+        <button
+          onClick={submitTriviaGame}
+          disabled={Object.keys(triviaAnswers).length < triviaGame.questions.length}
+          className="w-full bg-red-600 hover:bg-red-700 disabled:opacity-50 disabled:cursor-not-allowed text-white py-3 rounded-full font-semibold transition"
+        >
+          Submit answers
+        </button>
+      </>
+    )}
+
+    {/* Leaderboard — always shown */}
+    <div className="mt-8 bg-[#181818] border border-gray-800 rounded-2xl p-4">
+      <div className="flex items-center justify-between mb-3">
+        <h3 className="font-bold text-white text-sm">Today's leaderboard</h3>
+        <button
+          onClick={() => fetchDailyTrivia && fetchDailyTrivia()}
+          className="text-[11px] text-gray-400 hover:text-gray-200"
+        >
+          Refresh
+        </button>
+      </div>
+      <TriviaLeaderboard rows={triviaLeaderboard} />
+    </div>
   </div>
 )}
 

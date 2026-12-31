@@ -44,6 +44,7 @@ model User {
   posts           Post[]
   postReactions   PostReaction[]
   postComments    PostComment[]
+  triviaGamePlays TriviaGamePlay[]
   }
 
 model Category {
@@ -92,6 +93,20 @@ model Video {
   @@index([createdAt])
   @@index([status])
   @@index([views])
+}
+
+model TriviaGamePlay {
+  id           String   @id @default(cuid())
+  userId       String
+  playedDate   DateTime
+  score        Int
+  coinsEarned  Int
+  createdAt    DateTime @default(now())
+
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, playedDate])   // one play per user per day
+  @@index([playedDate, score])
 }
 
 model VideoLike {
