@@ -968,6 +968,16 @@ useEffect(() => {
   const [desc, setDesc] = useState('');
   const [synopsis, setSynopsis] = useState('');
   const [duration, setDuration] = useState('05:00');
+
+  // Optional soundtrack rows added during upload
+const [uploadTracks, setUploadTracks] = useState([]);
+// Optional trivia added during upload
+const [uploadTrivia, setUploadTrivia] = useState({
+  question: '',
+  options: ['', '', '', ''],
+  answerIndex: 0
+});
+  
   const [videoFile, setVideoFile] = useState(null);
   const [thumbFile, setThumbFile] = useState(null);
 const [notifications, setNotifications] = useState([]);
@@ -1108,6 +1118,15 @@ const handleSearchInput = (val) => {
     } catch {}
   }, 200);
 };
+
+const addTrackRow = () =>
+  setUploadTracks(prev => [...prev, { title: '', artist: '', album: '', year: '', spotifyUrl: '', youtubeUrl: '' }]);
+
+const updateTrackRow = (i, field, val) =>
+  setUploadTracks(prev => prev.map((t, idx) => idx === i ? { ...t, [field]: val } : t));
+
+const removeTrackRow = (i) =>
+  setUploadTracks(prev => prev.filter((_, idx) => idx !== i));
 
   const fetchVideos = async () => {
     beginBar();
@@ -2001,8 +2020,8 @@ const selectCategory = (slug) => {
 };
 
   const handleUpload = async (e) => {
-    e.preventDefault();
-     await tryRefreshToken(); // ensures fresh access token before upload
+  e.preventDefault();
+  await tryRefreshToken();
   if (!requireAuth('upload videos')) return;
   if (!videoFile) return setError('Please choose a video file');
 
@@ -2041,11 +2060,58 @@ const selectCategory = (slug) => {
     });
 
     if (xhr.status >= 200 && xhr.status < 300) {
+      const newVideoId = json.video?.id;
+
+      // Optional: attach soundtracks
+      if (newVideoId && uploadTracks.length > 0) {
+        for (const t of uploadTracks) {
+          if (!t.title.trim() || !t.artist.trim()) continue;
+          try {
+            await apiFetch(`/videos/${newVideoId}/soundtracks`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', ...authHeaders() },
+              body: JSON.stringify({
+                title: t.title.trim(),
+                artist: t.artist.trim(),
+                album: t.album?.trim() || null,
+                year: t.year ? Number(t.year) : null,
+                spotifyUrl: t.spotifyUrl?.trim() || null,
+                youtubeUrl: t.youtubeUrl?.trim() || null
+              })
+            });
+          } catch {}
+        }
+      }
+
+      // Optional: attach trivia
+      if (
+        newVideoId &&
+        uploadTrivia.question.trim() &&
+        uploadTrivia.options.filter(o => o.trim()).length >= 2
+      ) {
+        try {
+          await apiFetch(`/videos/${newVideoId}/trivia`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', ...authHeaders() },
+            body: JSON.stringify({
+              question: uploadTrivia.question.trim(),
+              options: uploadTrivia.options.map(o => o.trim()).filter(Boolean),
+              answerIndex: uploadTrivia.answerIndex
+            })
+          });
+        } catch {}
+      }
+
       setInfo('Upload complete! Pending admin review.');
       setTitle(''); setDesc(''); setSynopsis(''); setDuration('05:00');
       setVideoFile(null); setThumbFile(null); setAutoThumbPreview(null);
       setSelectedCategoryIds([]);
       setUploadProgress(0);
+
+      // Reset optional sections
+      setUploadTracks([]);
+      setUploadTrivia({ question: '', options: ['', '', '', ''], answerIndex: 0 });
+
       await fetchVideosFiltered(activeCategory, sortBy);
       goTo('home');
     } else {
@@ -3998,6 +4064,138 @@ const sortedComments = (list) => {
         </button>
       );
     })}
+
+    {/* ── Optional: Music in this video ─────────────────────── */}
+<div className="mt-6 border-t border-gray-800 pt-4">
+  <div className="flex items-center justify-between mb-2">
+    <h3 className="text-sm font-semibold text-white">
+      🎵 Music in this video
+      <span className="text-[10px] text-gray-500 font-normal ml-2">optional</span>
+    </h3>
+  </div>
+  <p className="text-[11px] text-gray-500 mb-3">
+    Credit songs used in your video. Viewers can discover music and search by artist.
+  </p>
+
+  {uploadTracks.length > 0 && (
+    <div className="space-y-2 mb-3">
+      {uploadTracks.map((t, i) => (
+        <div key={i} className="bg-[#121212] border border-gray-800 rounded-lg p-2.5 space-y-2">
+          <div className="flex items-center justify-between">
+            <span className="text-[10px] uppercase font-bold text-gray-500">Song {i + 1}</span>
+            <button
+              type="button"
+              onClick={() => removeTrackRow(i)}
+              className="text-[10px] text-red-400 hover:text-red-300"
+            >
+              Remove
+            </button>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <input
+              value={t.title}
+              onChange={(e) => updateTrackRow(i, 'title', e.target.value)}
+              placeholder="Song title *"
+              className="bg-[#181818] border border-gray-800 rounded-md px-2.5 py-1.5 text-xs text-gray-100 focus:outline-none focus:border-purple-600"
+            />
+            <input
+              value={t.artist}
+              onChange={(e) => updateTrackRow(i, 'artist', e.target.value)}
+              placeholder="Artist *"
+              className="bg-[#181818] border border-gray-800 rounded-md px-2.5 py-1.5 text-xs text-gray-100 focus:outline-none focus:border-purple-600"
+            />
+            <input
+              value={t.album}
+              onChange={(e) => updateTrackRow(i, 'album', e.target.value)}
+              placeholder="Album (optional)"
+              className="bg-[#181818] border border-gray-800 rounded-md px-2.5 py-1.5 text-xs text-gray-100 focus:outline-none focus:border-purple-600"
+            />
+            <input
+              value={t.year}
+              onChange={(e) => updateTrackRow(i, 'year', e.target.value)}
+              placeholder="Year (optional)"
+              inputMode="numeric"
+              className="bg-[#181818] border border-gray-800 rounded-md px-2.5 py-1.5 text-xs text-gray-100 focus:outline-none focus:border-purple-600"
+            />
+            <input
+              value={t.spotifyUrl}
+              onChange={(e) => updateTrackRow(i, 'spotifyUrl', e.target.value)}
+              placeholder="Spotify URL (optional)"
+              className="bg-[#181818] border border-gray-800 rounded-md px-2.5 py-1.5 text-xs text-gray-100 focus:outline-none focus:border-purple-600 sm:col-span-2"
+            />
+            <input
+              value={t.youtubeUrl}
+              onChange={(e) => updateTrackRow(i, 'youtubeUrl', e.target.value)}
+              placeholder="YouTube URL (optional)"
+              className="bg-[#181818] border border-gray-800 rounded-md px-2.5 py-1.5 text-xs text-gray-100 focus:outline-none focus:border-purple-600 sm:col-span-2"
+            />
+          </div>
+        </div>
+      ))}
+    </div>
+  )}
+
+  {uploadTracks.length < 5 && (
+    <button
+      type="button"
+      onClick={addTrackRow}
+      className="flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-full bg-[#272727] hover:bg-gray-700 text-gray-300 transition"
+    >
+      <Plus className="w-3.5 h-3.5" /> Add a song
+    </button>
+  )}
+</div>
+
+{/* ── Optional: Trivia quiz ──────────────────────────────── */}
+<div className="mt-6 border-t border-gray-800 pt-4">
+  <h3 className="text-sm font-semibold text-white">
+    🧠 Trivia quiz
+    <span className="text-[10px] text-gray-500 font-normal ml-2">optional</span>
+  </h3>
+  <p className="text-[11px] text-gray-500 mb-3">
+    Add a quiz question about your video. Viewers get instant right/wrong feedback.
+  </p>
+
+  <input
+    value={uploadTrivia.question}
+    onChange={(e) => setUploadTrivia({ ...uploadTrivia, question: e.target.value })}
+    placeholder="Question (e.g. What year was this filmed?)"
+    className="w-full bg-[#121212] border border-gray-800 rounded-md px-2.5 py-1.5 text-xs text-gray-100 mb-2 focus:outline-none focus:border-red-600"
+  />
+
+  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mb-2">
+    {uploadTrivia.options.map((o, i) => (
+      <input
+        key={i}
+        value={o}
+        onChange={(e) => {
+          const next = [...uploadTrivia.options];
+          next[i] = e.target.value;
+          setUploadTrivia({ ...uploadTrivia, options: next });
+        }}
+        placeholder={`Option ${i + 1}${i === uploadTrivia.answerIndex ? ' (correct)' : ''}`}
+        className={`bg-[#121212] border rounded-md px-2.5 py-1.5 text-xs text-gray-100 focus:outline-none ${
+          i === uploadTrivia.answerIndex
+            ? 'border-green-600 focus:border-green-500'
+            : 'border-gray-800 focus:border-red-600'
+        }`}
+      />
+    ))}
+  </div>
+
+  <div className="flex items-center gap-2 text-xs">
+    <span className="text-gray-400">Correct answer:</span>
+    <select
+      value={uploadTrivia.answerIndex}
+      onChange={(e) => setUploadTrivia({ ...uploadTrivia, answerIndex: Number(e.target.value) })}
+      className="bg-[#121212] border border-gray-800 rounded-md px-2 py-1 text-gray-100"
+    >
+      {[0, 1, 2, 3].map(i => (
+        <option key={i} value={i}>Option {i + 1}</option>
+      ))}
+    </select>
+  </div>
+</div>
   </div>
 </div>
                                   <div>
