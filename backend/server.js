@@ -2899,6 +2899,43 @@ app.delete('/api/posts/comments/:id', authRequired, async (req, res) => {
   }
 });
 
+// GET /api/users/suggestions — "who to follow" list
+app.get('/api/users/suggestions', authOptional, async (req, res) => {
+  try {
+    const limit = Math.min(Number(req.query.limit) || 10, 20);
+    const excludeIds = [];
+
+    if (req.user) {
+      excludeIds.push(req.user.id);
+      const following = await prisma.follow.findMany({
+        where: { followerId: req.user.id },
+        select: { followingId: true }
+      });
+      excludeIds.push(...following.map(f => f.followingId));
+    }
+
+    const users = await prisma.user.findMany({
+      where: { id: { notIn: excludeIds } },
+      orderBy: [
+        { followers: { _count: 'desc' } },
+        { createdAt: 'desc' }
+      ],
+      take: limit,
+      select: {
+        id: true,
+        name: true,
+        avatarUrl: true,
+        _count: { select: { followers: true, videos: true } }
+      }
+    });
+
+    res.json(users);
+  } catch (err) {
+    console.error('SUGGESTIONS failed:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
 if (!process.env.DATABASE_URL) {
   console.error('FATAL: DATABASE_URL is not set. Check backend/.env');
   process.exit(1);

@@ -989,6 +989,9 @@ const [followStatus, setFollowStatus] = useState({}); // { [name]: { isFollowing
 const [followingFeed, setFollowingFeed] = useState([]);
 const [followingFeedLoading, setFollowingFeedLoading] = useState(false);
 
+const [suggestedUsers, setSuggestedUsers] = useState([]);
+const [suggestedLoading, setSuggestedLoading] = useState(false);
+
 
   const [uploadProgress, setUploadProgress] = useState(0);
     const [probing, setProbing] = useState(false);
@@ -2187,6 +2190,16 @@ const fetchPostComments = async (postId) => {
   } catch {}
 };
 
+  const fetchSuggestedUsers = async () => {
+  setSuggestedLoading(true);
+  try {
+    const res = await apiFetch('/users/suggestions', { headers: authHeaders() });
+    const data = await res.json();
+    setSuggestedUsers(Array.isArray(data) ? data : []);
+  } catch {}
+  finally { setSuggestedLoading(false); }
+};
+
 const addPostComment = async (e, parentId = null) => {
   e.preventDefault();
   if (!requireAuth('comment')) return;
@@ -3365,17 +3378,24 @@ const sortedComments = (list) => {
 {/* Creator row — Avatar · Name · Follow · Message · Followers */}
 {selectedVideo.user && (
   <div className="flex items-center gap-3 flex-wrap py-3 border-y border-gray-800/70">
-    <div className="flex items-center gap-2.5">
-      <Avatar name={selectedVideo.user.name} url={selectedVideo.user.avatarUrl} size={40} />
-      <div>
-        <p className="text-sm font-semibold text-white leading-none">@{selectedVideo.user.name}</p>
-        {followStatus[selectedVideo.user.name]?.followersCount > 0 && (
-          <p className="text-[11px] text-gray-500 mt-0.5">
-            {formatViews(followStatus[selectedVideo.user.name].followersCount)} followers
-          </p>
-        )}
-      </div>
+  <button
+    type="button"
+    onClick={() => fetchPublicProfile(selectedVideo.user.name)}
+    className="flex items-center gap-2.5 hover:opacity-80 transition text-left"
+    title={`View @${selectedVideo.user.name}'s profile`}
+  >
+    <Avatar name={selectedVideo.user.name} url={selectedVideo.user.avatarUrl} size={40} />
+    <div>
+      <p className="text-sm font-semibold text-white leading-none hover:underline">
+        @{selectedVideo.user.name}
+      </p>
+      {followStatus[selectedVideo.user.name]?.followersCount > 0 && (
+        <p className="text-[11px] text-gray-500 mt-0.5">
+          {formatViews(followStatus[selectedVideo.user.name].followersCount)} followers
+        </p>
+      )}
     </div>
+  </button>
 
     {user?.id !== selectedVideo.user.id && (
       <>
@@ -4967,253 +4987,253 @@ const sortedComments = (list) => {
               user?.role === 'ADMIN' ? <AdminPanel /> : <p className="text-red-400">Admin access required.</p>
             )}
 
-  {page === 'socials' && (
-  <div className="animate-fadein max-w-2xl mx-auto space-y-4">
-    <div className="flex items-center gap-3 mb-2">
-      <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-red-600 to-amber-500 flex items-center justify-center shadow-lg shadow-red-900/40">
-        <MessageSquare className="w-4 h-4 text-white" />
+ {page === 'socials' && (
+  <div className="animate-fadein grid grid-cols-1 lg:grid-cols-3 gap-5">
+
+    {/* ═══ FEED — LEFT 2/3 ═══════════════════════════════ */}
+    <div className="lg:col-span-2 space-y-4">
+
+      {/* Header */}
+      <div className="flex items-center gap-3 mb-2">
+        <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-red-600 to-amber-500 flex items-center justify-center shadow-lg shadow-red-900/40">
+          <MessageSquare className="w-4 h-4 text-white" />
+        </div>
+        <h1 className="text-2xl font-bold text-white">Socials</h1>
       </div>
-      <h1 className="text-2xl font-bold text-white">Socials</h1>
+
+      {/* Create post card */}
+      {user ? (
+        <form onSubmit={createPost} className="bg-[#181818] border border-gray-800 rounded-2xl p-4 space-y-3">
+          <div className="flex gap-3">
+            <Avatar name={user.name} url={user.avatarUrl} size={40} />
+            <textarea
+              value={postText}
+              onChange={(e) => setPostText(e.target.value)}
+              placeholder="What's on your mind?"
+              rows={3}
+              className="flex-1 bg-transparent border border-gray-800 rounded-xl px-3 py-2 text-sm text-gray-100 focus:outline-none focus:border-red-600"
+            />
+          </div>
+
+          {postFiles.length > 0 && (
+            <div className="flex flex-wrap gap-2 pl-12">
+              {postFiles.map((f, i) => (
+                <div key={i} className="relative bg-[#121212] border border-gray-800 rounded-lg px-3 py-1.5 text-xs text-gray-300 flex items-center gap-2">
+                  {f.type.startsWith('image/') && '🖼️'}
+                  {f.type.startsWith('video/') && '🎬'}
+                  {f.type.startsWith('audio/') && '🎵'}
+                  {!f.type.startsWith('image/') && !f.type.startsWith('video/') && !f.type.startsWith('audio/') && '📎'}
+                  <span className="max-w-[140px] truncate">{f.name}</span>
+                  <button
+                    type="button"
+                    onClick={() => setPostFiles(prev => prev.filter((_, idx) => idx !== i))}
+                    className="text-red-400"
+                  >
+                    ✕
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div className="flex justify-between items-center">
+            <label className="cursor-pointer text-xs text-gray-400 hover:text-white flex items-center gap-1 bg-[#121212] border border-gray-800 rounded-full px-3 py-1.5">
+              📎 Attach files
+              <input
+                type="file"
+                multiple
+                accept="image/*,video/*,audio/*,.pdf,.doc,.docx,.txt"
+                onChange={(e) => setPostFiles(Array.from(e.target.files || []))}
+                className="hidden"
+              />
+            </label>
+            <button
+              type="submit"
+              disabled={postBusy}
+              className="bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white px-5 py-2 rounded-full text-sm font-semibold"
+            >
+              {postBusy ? 'Posting...' : 'Post'}
+            </button>
+          </div>
+        </form>
+      ) : (
+        <div className="bg-[#181818] border border-gray-800 rounded-2xl p-4 text-center text-sm text-gray-400">
+          <button onClick={() => goTo('auth')} className="text-red-400 underline">Sign in</button> to post
+        </div>
+      )}
+
+      {/* Loading */}
+      {postsLoading && posts.length === 0 && (
+        <div className="flex justify-center py-10">
+          <Loader2 className="w-6 h-6 text-red-500 animate-spin" />
+        </div>
+      )}
+
+      {/* Posts */}
+      {posts.map(post => (
+        <PostCard
+          key={post.id}
+          post={post}
+          user={user}
+          onReact={(emoji) => reactToPost(post.id, emoji)}
+          onOpenComments={() => fetchPostComments(post.id)}
+          reactionPickerOpen={reactionPickerPost === post.id}
+          setReactionPickerOpen={(v) => setReactionPickerPost(v ? post.id : null)}
+          onDelete={async () => {
+            if (!confirm('Delete this post?')) return;
+            await apiFetch(`/posts/${post.id}`, { method: 'DELETE', headers: authHeaders() });
+            fetchPosts();
+          }}
+        />
+      ))}
+
+      {!postsLoading && posts.length === 0 && (
+        <p className="text-gray-500 text-sm text-center py-8">
+          No posts yet. Be the first to share something.
+        </p>
+      )}
     </div>
 
-    {/* Create post card */}
-    {user ? (
-      <form onSubmit={createPost} className="bg-[#181818] border border-gray-800 rounded-2xl p-4 space-y-3">
-        <div className="flex gap-3">
-          <Avatar name={user.name} url={user.avatarUrl} size={40} />
-          <textarea
-            value={postText}
-            onChange={(e) => setPostText(e.target.value)}
-            placeholder="What's on your mind?"
-            rows={3}
-            className="flex-1 bg-transparent border border-gray-800 rounded-xl px-3 py-2 text-sm text-gray-100 focus:outline-none focus:border-red-600"
-          />
-        </div>
-
-        {/* File preview */}
-        {postFiles.length > 0 && (
-          <div className="flex flex-wrap gap-2 pl-12">
-            {postFiles.map((f, i) => (
-              <div key={i} className="relative bg-[#121212] border border-gray-800 rounded-lg px-3 py-1.5 text-xs text-gray-300 flex items-center gap-2">
-                {f.type.startsWith('image/') && '🖼️'}
-                {f.type.startsWith('video/') && '🎬'}
-                {f.type.startsWith('audio/') && '🎵'}
-                {!f.type.startsWith('image/') && !f.type.startsWith('video/') && !f.type.startsWith('audio/') && '📎'}
-                <span className="max-w-[140px] truncate">{f.name}</span>
-                <button type="button" onClick={() => setPostFiles(prev => prev.filter((_, idx) => idx !== i))} className="text-red-400">✕</button>
-              </div>
-            ))}
-          </div>
-        )}
-
-        <div className="flex justify-between items-center">
-          <label className="cursor-pointer text-xs text-gray-400 hover:text-white flex items-center gap-1 bg-[#121212] border border-gray-800 rounded-full px-3 py-1.5">
-            📎 Attach files
-            <input
-              type="file"
-              multiple
-              accept="image/*,video/*,audio/*,.pdf,.doc,.docx,.txt"
-              onChange={(e) => setPostFiles(Array.from(e.target.files || []))}
-              className="hidden"
-            />
-          </label>
-          <button type="submit" disabled={postBusy} className="bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white px-5 py-2 rounded-full text-sm font-semibold">
-            {postBusy ? 'Posting...' : 'Post'}
+    {/* ═══ SUGGESTIONS — RIGHT 1/3 ═══════════════════════ */}
+    <aside className="lg:col-span-1">
+      <div className="bg-[#181818] border border-gray-800 rounded-2xl p-4 lg:sticky lg:top-20">
+        <div className="flex items-center justify-between mb-3">
+          <h3 className="text-sm font-bold text-white">Who to follow</h3>
+          <button
+            onClick={fetchSuggestedUsers}
+            className="text-[11px] text-gray-400 hover:text-gray-200"
+            title="Refresh suggestions"
+          >
+            Refresh
           </button>
         </div>
-      </form>
-    ) : (
-      <div className="bg-[#181818] border border-gray-800 rounded-2xl p-4 text-center text-sm text-gray-400">
-        <button onClick={() => goTo('auth')} className="text-red-400 underline">Sign in</button> to post
-      </div>
-    )}
 
-    {/* Feed */}
-    {postsLoading && posts.length === 0 && (
-      <div className="flex justify-center py-10"><Loader2 className="w-6 h-6 text-red-500 animate-spin" /></div>
-    )}
-
-    {posts.map(post => (
-      <PostCard
-        key={post.id}
-        post={post}
-        user={user}
-        onReact={(emoji) => reactToPost(post.id, emoji)}
-        onOpenComments={() => fetchPostComments(post.id)}
-        reactionPickerOpen={reactionPickerPost === post.id}
-        setReactionPickerOpen={(v) => setReactionPickerPost(v ? post.id : null)}
-        onDelete={async () => {
-          if (!confirm('Delete this post?')) return;
-          await apiFetch(`/posts/${post.id}`, { method: 'DELETE', headers: authHeaders() });
-          fetchPosts();
-        }}
-      />
-    ))}
-
-    {/* Post comments modal */}
-    {activePostComments && (
-      <div className="fixed inset-0 z-[95] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4" onClick={() => setActivePostComments(null)}>
-        <div className="bg-[#181818] border border-gray-800 rounded-2xl max-w-lg w-full max-h-[80vh] flex flex-col" onClick={(e) => e.stopPropagation()}>
-          <div className="flex justify-between items-center p-4 border-b border-gray-800">
-            <h3 className="font-bold text-white">Comments</h3>
-            <button onClick={() => setActivePostComments(null)} className="text-gray-400 hover:text-white text-xl">✕</button>
+        {suggestedLoading ? (
+          <div className="flex items-center gap-2 text-gray-500 text-xs py-3">
+            <Loader2 className="w-3.5 h-3.5 animate-spin" /> Loading…
           </div>
-          <div className="flex-1 overflow-y-auto p-4 space-y-4 custom-scroll">
-            {postComments.filter(c => !c.parentId).map(c => (
-              <PostCommentThread
-                key={c.id}
-                comment={c}
-                allComments={postComments}
-                depth={0}
-                replyTo={postReplyTo}
-                setReplyTo={setPostReplyTo}
-                replyText={postReplyText}
-                setReplyText={setPostReplyText}
-                onSubmitReply={(e, pid) => addPostComment(e, pid)}
-                onDelete={async (id) => {
-                  if (!confirm('Delete comment?')) return;
-                  await apiFetch(`/posts/comments/${id}`, { method: 'DELETE', headers: authHeaders() });
-                  fetchPostComments(activePostComments);
-                }}
-                user={user}
-              />
-            ))}
-            {postComments.length === 0 && <p className="text-gray-400 text-sm">No comments yet.</p>}
+        ) : suggestedUsers.length === 0 ? (
+          <p className="text-xs text-gray-500">No suggestions right now.</p>
+        ) : (
+          <div className="space-y-3">
+            {suggestedUsers.map(u => {
+              const st = followStatus[u.name] || {};
+              return (
+                <div key={u.id} className="flex items-center gap-2.5">
+                  <button
+                    onClick={() => fetchPublicProfile(u.name)}
+                    className="flex items-center gap-2.5 flex-1 min-w-0 hover:opacity-80 transition text-left"
+                  >
+                    <Avatar name={u.name} url={u.avatarUrl} size={36} />
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-white truncate">@{u.name}</p>
+                      <p className="text-[10px] text-gray-500 truncate">
+                        {u._count?.followers || 0} followers
+                        {u._count?.videos ? ` · ${u._count.videos} videos` : ''}
+                      </p>
+                    </div>
+                  </button>
+
+                  <button
+                    onClick={() => toggleFollow(u.name)}
+                    className={`text-[11px] px-3 py-1 rounded-full font-semibold transition shrink-0 ${
+                      st.isFollowing
+                        ? 'bg-[#272727] text-gray-300 hover:bg-gray-700'
+                        : 'bg-red-600 text-white hover:bg-red-700'
+                    }`}
+                  >
+                    {st.isFollowing ? 'Following' : 'Follow'}
+                  </button>
+                </div>
+              );
+            })}
           </div>
-          <form onSubmit={(e) => postComment(e, null)} className="flex gap-2 mb-6 items-center">
-  <div className="relative flex-1 min-w-0">
-    <input
-      value={commentText}
-      onChange={(e) => setCommentText(e.target.value)}
-      placeholder={user ? 'Add a public comment...' : 'Sign in to comment...'}
-      className="w-full bg-[#121212] border border-gray-800 rounded-full px-4 py-2.5 pr-11 text-sm text-gray-100 focus:outline-none focus:border-red-600 focus:ring-2 focus:ring-red-600/20 transition"
-      disabled={!user || commentBusy}
-    />
-    <button
-      type="button"
-      onClick={() => setShowCommentEmoji(s => !s)}
-      disabled={!user || commentBusy}
-      className="absolute right-2 top-1/2 -translate-y-1/2 text-lg hover:scale-110 transition disabled:opacity-40"
-      title="Add emoji"
-    >
-      😊
-    </button>
-
-    {showCommentEmoji && (
-      <EmojiPicker
-        onPick={(emoji) => setCommentText(t => t + emoji)}
-        onClose={() => setShowCommentEmoji(false)}
-      />
-    )}
-  </div>
-
-  <button
-    type="submit"
-    disabled={!user || commentBusy || !commentText.trim()}
-    className="bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white px-5 py-2.5 rounded-full flex items-center gap-1.5 text-sm font-semibold transition shadow-lg shadow-red-900/30"
-  >
-    <Send className="w-4 h-4" /> Post
-  </button>
-</form>
-        </div>
+        )}
       </div>
-    )}
+    </aside>
   </div>
 )}
 
-          </FadeIn>
-        </main>
-      </div>
-
-          {editingVideo && (
-  <EditVideoModal
-    editingVideo={editingVideo}
-    setEditingVideo={setEditingVideo}
-    categories={categories}
-    onSave={fetchMyVideos}
-  />
-)}
-
-
-      {/* Mobile bottom nav */}
-<div className="fixed bottom-0 left-0 right-0 z-40 bg-[#181818] border-t border-gray-800 md:hidden">
-  <div className="grid grid-cols-5 text-[10px]">
-    <button onClick={() => goTo('home')} className={`flex flex-col items-center py-2 ${page === 'home' ? 'text-red-500' : 'text-gray-400'}`}>
-      <Home className="w-5 h-5" />
-      Home
-    </button>
-    <button onClick={() => { goTo('shorts'); if (!shorts.length) fetchShorts(); }} className={`flex flex-col items-center py-2 ${page === 'shorts' ? 'text-red-500' : 'text-gray-400'}`}>
-      <PlaySquare className="w-5 h-5" />
-      Shorts
-    </button>
-    <button onClick={() => goTo('upload')} className={`flex flex-col items-center py-2 ${page === 'upload' ? 'text-red-500' : 'text-gray-400'}`}>
-      <div className="w-8 h-8 rounded-full bg-red-600 flex items-center justify-center -mt-1">
-        <Plus className="w-5 h-5 text-white" />
-      </div>
-    </button>
-    <button onClick={() => { setNotifOpen(o => !o); if (!notifOpen) fetchNotifications(); }} className="flex flex-col items-center py-2 text-gray-400 relative">
-      <Bell className="w-5 h-5" />
-      {unreadCount > 0 && (
-        <span className="absolute top-1 right-3 bg-red-600 text-white text-[8px] font-bold rounded-full px-1 min-w-[14px]">
-          {unreadCount > 9 ? '9+' : unreadCount}
-        </span>
-      )}
-      Alerts
-    </button>
-    <button
-      onClick={() => user ? goTo('profile') : goTo('auth')}
-      className={`flex flex-col items-center py-2 ${page === 'profile' ? 'text-red-500' : 'text-gray-400'}`}
-    >
-      {user ? <Avatar name={user.name} url={user.avatarUrl} size={20} /> : <LogIn className="w-5 h-5" />}
-      {user ? 'Profile' : 'Sign in'}
-    </button>
-  </div>
-</div>
-
-{/* Scroll-to-top button */}
-{showScrollTop && (
-  <button
-    onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
-    className="fixed bottom-20 md:bottom-6 right-4 z-40 bg-[#181818] hover:bg-[#272727] border border-gray-800 text-white p-3 rounded-full shadow-lg transition"
-    title="Back to top"
-  >
-    <ArrowUpDown className="w-4 h-4 rotate-180" />
-  </button>
-)}
-
-      {showPlaylistPicker && (
+{/* ─── Post comments modal — OUTSIDE the socials grid ─── */}
+{page === 'socials' && activePostComments && (
   <div
-    className="fixed inset-0 z-[95] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4"
-    onClick={() => setShowPlaylistPicker(false)}
+    className="fixed inset-0 z-[95] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+    onClick={() => setActivePostComments(null)}
   >
     <div
-      className="bg-[#181818] border border-gray-800 rounded-xl p-5 max-w-sm w-full space-y-3"
+      className="bg-[#181818] border border-gray-800 rounded-2xl max-w-lg w-full max-h-[80vh] flex flex-col"
       onClick={(e) => e.stopPropagation()}
     >
-      <h3 className="font-bold text-white">Add to playlist</h3>
-      <div className="space-y-2 max-h-[300px] overflow-y-auto">
-        {myPlaylists.filter(p => !p.isWatchLater).map(p => (
-          <button
-            key={p.id}
-            onClick={() => addToPlaylist(p.id)}
-            className="w-full text-left px-3 py-2 rounded-lg bg-[#121212] hover:bg-[#272727] text-sm text-gray-200 border border-gray-800"
-          >
-            {p.name} <span className="text-xs text-gray-500">({p._count?.items || 0})</span>
-          </button>
+      <div className="flex justify-between items-center p-4 border-b border-gray-800">
+        <h3 className="font-bold text-white">Comments</h3>
+        <button
+          onClick={() => setActivePostComments(null)}
+          className="text-gray-400 hover:text-white text-xl"
+        >
+          ✕
+        </button>
+      </div>
+
+      <div className="flex-1 overflow-y-auto p-4 space-y-4 custom-scroll">
+        {postComments.filter(c => !c.parentId).map(c => (
+          <PostCommentThread
+            key={c.id}
+            comment={c}
+            allComments={postComments}
+            depth={0}
+            replyTo={postReplyTo}
+            setReplyTo={setPostReplyTo}
+            replyText={postReplyText}
+            setReplyText={setPostReplyText}
+            onSubmitReply={(e, pid) => addPostComment(e, pid)}
+            onDelete={async (id) => {
+              if (!confirm('Delete comment?')) return;
+              await apiFetch(`/posts/comments/${id}`, { method: 'DELETE', headers: authHeaders() });
+              fetchPostComments(activePostComments);
+            }}
+            user={user}
+          />
         ))}
-        {myPlaylists.filter(p => !p.isWatchLater).length === 0 && (
-          <p className="text-xs text-gray-500">No playlists yet — create one below.</p>
+        {postComments.length === 0 && (
+          <p className="text-gray-400 text-sm">No comments yet.</p>
         )}
       </div>
-      <form onSubmit={createPlaylist} className="flex gap-2 pt-2 border-t border-gray-800">
-        <input
-          value={newPlaylistName}
-          onChange={(e) => setNewPlaylistName(e.target.value)}
-          placeholder="New playlist name"
-          className="flex-1 bg-[#121212] border border-gray-700 p-2 rounded-lg text-sm text-gray-100"
-        />
-        <button type="submit" className="bg-red-600 hover:bg-red-700 text-white px-3 py-2 rounded-full text-sm font-semibold">
-          Create
+
+      {/* Post-comment composer — uses postCommentText (NOT the video commentText) */}
+      <form
+        onSubmit={(e) => addPostComment(e, null)}
+        className="border-t border-gray-800 px-4 py-3 flex gap-2 items-center"
+      >
+        <div className="relative flex-1 min-w-0">
+          <input
+            value={postCommentText}
+            onChange={(e) => setPostCommentText(e.target.value)}
+            placeholder={user ? 'Add a comment...' : 'Sign in to comment...'}
+            disabled={!user}
+            className="w-full bg-[#121212] border border-gray-800 rounded-full px-4 py-2 pr-10 text-sm text-gray-100 focus:outline-none focus:border-red-600"
+          />
+          <button
+            type="button"
+            onClick={() => setShowPostEmoji(s => !s)}
+            disabled={!user}
+            className="absolute right-2 top-1/2 -translate-y-1/2 text-lg disabled:opacity-40"
+            title="Add emoji"
+          >
+            😊
+          </button>
+          {showPostEmoji && (
+            <EmojiPicker
+              onPick={(emoji) => setPostCommentText(t => t + emoji)}
+              onClose={() => setShowPostEmoji(false)}
+            />
+          )}
+        </div>
+        <button
+          type="submit"
+          disabled={!user || !postCommentText.trim()}
+          className="bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white px-4 py-2 rounded-full text-sm font-semibold flex items-center gap-1"
+        >
+          <Send className="w-4 h-4" />
         </button>
       </form>
     </div>
