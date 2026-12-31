@@ -1771,6 +1771,21 @@ if ('serviceWorker' in navigator && 'PushManager' in window && savedUser) {
   }
 }, []);
 
+useEffect(() => {
+  if (page !== 'shorts') setShortsStartId(null);
+}, [page]);
+
+useEffect(() => {
+  if (page !== 'home' || activeCategory === 'following') return;
+  const el = sentinelRef.current;
+  if (!el) return;
+  const obs = new IntersectionObserver((entries) => {
+    if (entries[0].isIntersecting) loadMoreVideos();
+  }, { rootMargin: '300px' });
+  obs.observe(el);
+  return () => obs.disconnect();
+}, [page, activeCategory, loadingMore, hasMoreVideos]);
+
   // Keyboard shortcuts for the watch page
 useEffect(() => {
   if (page !== 'watch') return;
@@ -3465,20 +3480,6 @@ const sortedComments = (list) => {
     <Flag className="w-3 h-3" /> Report
   </button>
 </div>
-      {selectedVideo.categories?.length > 0 && (
-        <div className="flex flex-wrap gap-2">
-          {selectedVideo.categories.map(({ category }) => (
-            <button
-              key={category.id}
-              onClick={() => { selectCategory(category.slug); goTo('home'); }}
-              className="text-xs px-2 py-1 rounded-full bg-[#272727] hover:bg-gray-700 text-gray-300 transition flex items-center gap-1"
-            >
-              <Tag className="w-3 h-3" /> {category.name}
-            </button>
-          ))}
-        </div>
-      )}
-      <p className="text-xs text-gray-400">{formatViews(selectedVideo.views)} views</p>
 
       {/* Comments */}
       <div className="bg-[#181818] border border-gray-800 rounded-xl p-5">
@@ -4084,8 +4085,10 @@ const sortedComments = (list) => {
         </button>
       );
     })}
+  </div>
+</div>
 
-    {/* ── Optional: Music in this video ─────────────────────── */}
+{/* ── Optional: Music in this video ─────────────────────── */}
 <div className="mt-6 border-t border-gray-800 pt-4">
   <div className="flex items-center justify-between mb-2">
     <h3 className="text-sm font-semibold text-white">
@@ -4214,8 +4217,6 @@ const sortedComments = (list) => {
         <option key={i} value={i}>Option {i + 1}</option>
       ))}
     </select>
-  </div>
-</div>
   </div>
 </div>
                                   <div>
@@ -5480,6 +5481,9 @@ img, video { max-width: 100%; height: auto; }
 /* Progress glow */
 .progress-glow { box-shadow: 0 0 12px rgba(220, 38, 38, 0.6); }
       `}</style>
+          </FadeIn>
+        </main>
+      </div>
     </div>
   );
 }
@@ -6182,9 +6186,7 @@ function AdminAnalytics() {
 
   }, []);
 
-  useEffect(() => {
-  if (page !== 'shorts') setShortsStartId(null);
-}, [page]);
+
 
   if (err) return <p className="text-red-400 text-sm">{err}</p>;
   if (!data) return <div className="flex items-center gap-2 text-gray-400 text-sm"><Loader2 className="w-4 h-4 animate-spin" /> Loading analytics...</div>;
@@ -6261,16 +6263,6 @@ function AdminReports() {
     finally { setLoading(false); }
   };
 
-  useEffect(() => {
-  if (page !== 'home' || activeCategory === 'following') return;
-  const el = sentinelRef.current;
-  if (!el) return;
-  const obs = new IntersectionObserver((entries) => {
-    if (entries[0].isIntersecting) loadMoreVideos();
-  }, { rootMargin: '300px' });
-  obs.observe(el);
-  return () => obs.disconnect();
-}, [page, activeCategory, loadingMore, hasMoreVideos]);
 
   useEffect(() => { load(status); }, [status]);
 
