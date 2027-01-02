@@ -12,9 +12,9 @@ const adapter = new PrismaPg({ connectionString: process.env.DATABASE_URL });
 const prisma = new PrismaClient({ adapter });
 
 // ── Replace with your real Cloudinary URLs ────────────────────
-const SAMPLE_LONG_VIDEO  = 'https://res.cloudinary.com/demo/video/upload/dog.mp4';
+const SAMPLE_LONG_VIDEO  = 'https://res.cloudinary.com/u2atj2gm/video/upload/v…/avengers-doomsday.mp4';
 const SAMPLE_SHORT_VIDEO = 'https://res.cloudinary.com/demo/video/upload/dog.mp4';
-const SAMPLE_THUMB       = 'https://res.cloudinary.com/demo/image/upload/sample.jpg';
+const SAMPLE_THUMB       = 'https://res.cloudinary.com/u2atj2gm/image/upload/v…/avengers-doomsday.jpg';
 
 // ── Which user owns the seeded videos? ────────────────────────
 // Set to an existing user's email, or leave null to pick the first user in the DB.
